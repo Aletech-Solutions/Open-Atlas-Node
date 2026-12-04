@@ -3,7 +3,9 @@ const db = require('../database');
 
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+  // Fallback: ?token= query parameter (needed for EventSource/SSE which cannot
+  // set custom headers). The token still must be a valid JWT.
+  const token = (authHeader && authHeader.split(' ')[1]) || req.query.token;
 
   if (!token) {
     return res.status(401).json({ error: 'Access token required' });
