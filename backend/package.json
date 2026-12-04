@@ -24,7 +24,7 @@
     "axios": "^1.6.2",
     "helmet": "^7.1.0",
     "express-rate-limit": "^7.1.5",
-    "node-pty": "^1.0.0",
+    "node-pty": "^1.1.0",
     "uuid": "^9.0.1",
     "validator": "^13.11.0"
   },
