@@ -34,8 +34,9 @@ DB_PASSWORD=PLACEHOLDER_PASSWORD
 # Backend Configuration
 NODE_ENV=production
 JWT_SECRET=PLACEHOLDER_JWT_SECRET
+CREDENTIAL_KEY=PLACEHOLDER_CREDENTIAL_KEY
 JWT_EXPIRES_IN=7d
-CORS_ORIGIN=*
+CORS_ORIGIN=PLACEHOLDER_CORS_ORIGIN
 
 # Ports
 BACKEND_PORT=5000
@@ -49,13 +50,17 @@ EOF
     JWT_SECRET=$(openssl rand -hex 32)
     sed -i.bak "s/JWT_SECRET=.*/JWT_SECRET=$JWT_SECRET/" .env
     
+    # Generate random credential encryption key (separate from JWT secret)
+    CREDENTIAL_KEY=$(openssl rand -hex 32)
+    sed -i.bak "s/CREDENTIAL_KEY=.*/CREDENTIAL_KEY=$CREDENTIAL_KEY/" .env
+    
     # Generate random database password
     DB_PASSWORD=$(openssl rand -hex 16)
     sed -i.bak "s/DB_PASSWORD=.*/DB_PASSWORD=$DB_PASSWORD/" .env
     
     rm .env.bak 2>/dev/null || true
     
-    echo "✓ Generated secure JWT secret and database password"
+    echo "✓ Generated secure JWT secret, credential key and database password"
     echo ""
     
     # Get server IP for BACKEND_HOST
@@ -111,6 +116,13 @@ EOF
     # Update .env with BACKEND_HOST
     sed -i.bak "s/BACKEND_HOST=.*/BACKEND_HOST=$BACKEND_HOST/" .env
     rm .env.bak 2>/dev/null || true
+
+    # Set CORS_ORIGIN to the frontend origin (frontend is served on FRONTEND_PORT)
+    FRONTEND_PORT_VAL=$(grep '^FRONTEND_PORT=' .env | cut -d= -f2)
+    FRONTEND_PORT_VAL=${FRONTEND_PORT_VAL:-3000}
+    sed -i.bak "s|CORS_ORIGIN=.*|CORS_ORIGIN=http://localhost:$FRONTEND_PORT_VAL|" .env
+    rm .env.bak 2>/dev/null || true
+    echo "✓ Set CORS_ORIGIN=http://localhost:$FRONTEND_PORT_VAL (edit .env if your frontend is served elsewhere)"
     
     echo ""
     echo "✓ Created .env file"
