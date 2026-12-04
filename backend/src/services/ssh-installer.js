@@ -787,8 +787,7 @@ async function finalizeInstallation(conn, machineId, agentPort, agentToken, plat
     'SUCCESS', 
     `✓ Agent installation completed successfully (${platform})!\n\n` +
     `Machine ID: ${machineId}\n` +
-    `Agent Port: ${agentPort}\n` +
-    `Agent Token: ${agentToken.substring(0, 8)}...\n\n` +
+    `Agent Port: ${agentPort}\n\n` +
     `The agent will now send heartbeats to the control server every 60 seconds.\n` +
     `System information will be updated automatically.`,
     null, 

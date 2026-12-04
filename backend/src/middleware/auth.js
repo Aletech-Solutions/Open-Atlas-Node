@@ -1,5 +1,19 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const db = require('../database');
+
+// Constant-time string comparison to avoid timing side-channels on tokens.
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) {
+    // Still run a comparison to keep timing roughly constant.
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -74,6 +88,7 @@ async function authenticateAgent(req, res, next) {
 module.exports = {
   authenticateToken,
   requireRole,
-  authenticateAgent
+  authenticateAgent,
+  safeEqual
 };
 
