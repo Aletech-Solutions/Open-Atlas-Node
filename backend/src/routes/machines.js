@@ -162,39 +162,27 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
     const machine = machineResult.rows[0];
 
-    // Store SSH credentials (encrypted)
-    const crypto = require('crypto');
-    const algorithm = 'aes-256-cbc';
-    const key = Buffer.from(process.env.JWT_SECRET).slice(0, 32);
-    const iv = crypto.randomBytes(16);
-
-    const cipher = crypto.createCipheriv(algorithm, key, iv);
-    let encrypted;
+    // Store SSH credentials (encrypted with AES-256-GCM via utils/crypto)
+    const { encrypt } = require('../utils/crypto');
 
     // Encrypt sudo password if provided
     let encryptedSudoPassword = null;
     if (requires_sudo && sudo_password) {
-      const sudoIv = crypto.randomBytes(16);
-      const sudoCipher = crypto.createCipheriv(algorithm, key, sudoIv);
-      let encSudo = sudoCipher.update(sudo_password, 'utf8', 'hex');
-      encSudo += sudoCipher.final('hex');
-      encryptedSudoPassword = sudoIv.toString('hex') + ':' + encSudo;
+      encryptedSudoPassword = encrypt(sudo_password);
     }
 
     if (auth_method === 'password') {
-      encrypted = cipher.update(password, 'utf8', 'hex');
-      encrypted += cipher.final('hex');
+      const encryptedPassword = encrypt(password);
       await db.query(`
         INSERT INTO ssh_credentials (machine_id, auth_method, encrypted_password, encrypted_sudo_password, requires_sudo)
         VALUES ($1, $2, $3, $4, $5)
-      `, [machine.id, auth_method, iv.toString('hex') + ':' + encrypted, encryptedSudoPassword, requires_sudo]);
+      `, [machine.id, auth_method, encryptedPassword, encryptedSudoPassword, requires_sudo]);
     } else {
-      encrypted = cipher.update(private_key, 'utf8', 'hex');
-      encrypted += cipher.final('hex');
+      const encryptedKey = encrypt(private_key);
       await db.query(`
         INSERT INTO ssh_credentials (machine_id, auth_method, encrypted_private_key, encrypted_sudo_password, requires_sudo)
         VALUES ($1, $2, $3, $4, $5)
-      `, [machine.id, auth_method, iv.toString('hex') + ':' + encrypted, encryptedSudoPassword, requires_sudo]);
+      `, [machine.id, auth_method, encryptedKey, encryptedSudoPassword, requires_sudo]);
     }
 
     // Log audit
