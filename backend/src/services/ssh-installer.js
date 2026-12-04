@@ -648,10 +648,16 @@ async function installAgentLinux(conn, machineId, machine, credentials, agentPac
     .replace('__AGENT_JS__', agentSource)
     .replace('__CONFIG_JSON__', JSON.stringify(agentConfig, null, 2));
 
+  // Use a per-install random temp path with restrictive permissions so other
+  // local users cannot read the script (it embeds the agent token) or swap it
+  // before execution (TOCTOU).
+  const installDir = `/tmp/atlasnode-${crypto.randomBytes(8).toString('hex')}`;
+  const installScriptPath = `${installDir}/install.sh`;
+
   // Upload and execute install script
-  await logInstallationStep(machineId, 'UPLOAD_SCRIPT', 'Uploading installation script to /tmp/atlasnode-install.sh', null, true);
+  await logInstallationStep(machineId, 'UPLOAD_SCRIPT', `Uploading installation script to ${installScriptPath}`, null, true);
   try {
-    await executeSSHCommand(conn, 'cat > /tmp/atlasnode-install.sh', installScript);
+    await executeSSHCommand(conn, `umask 077 && mkdir -p ${installDir} && cat > ${installScriptPath}`, installScript);
     await logInstallationStep(machineId, 'UPLOAD_SCRIPT', `✓ Installation script uploaded successfully (${(installScript.length / 1024).toFixed(2)} KB)`, null, true);
   } catch (uploadError) {
     await logInstallationStep(machineId, 'UPLOAD_SCRIPT', null, `Failed to upload script: ${uploadError.message}`, false);
@@ -660,7 +666,7 @@ async function installAgentLinux(conn, machineId, machine, credentials, agentPac
 
   await logInstallationStep(machineId, 'CHMOD', 'Making installation script executable (chmod +x)', null, true);
   try {
-    await executeSSHCommand(conn, 'chmod +x /tmp/atlasnode-install.sh');
+    await executeSSHCommand(conn, `chmod 700 ${installScriptPath}`);
     await logInstallationStep(machineId, 'CHMOD', '✓ Script is now executable', null, true);
   } catch (chmodError) {
     await logInstallationStep(machineId, 'CHMOD', null, `chmod failed: ${chmodError.message}`, false);
@@ -673,19 +679,17 @@ async function installAgentLinux(conn, machineId, machine, credentials, agentPac
     if (credentials.requiresSudo) {
       if (credentials.sudoPassword) {
         await logInstallationStep(machineId, 'EXECUTE', 'Using sudo with password for installation', null, true);
-        const sudoWrapper = `#!/bin/bash
-echo '${credentials.sudoPassword.replace(/'/g, "'\\''")}' | sudo -S bash /tmp/atlasnode-install.sh 2>&1`;
-        await executeSSHCommand(conn, 'cat > /tmp/atlasnode-sudo-wrapper.sh', sudoWrapper);
-        await executeSSHCommand(conn, 'chmod +x /tmp/atlasnode-sudo-wrapper.sh');
-        installOutput = await executeSSHCommand(conn, 'bash /tmp/atlasnode-sudo-wrapper.sh');
-        await executeSSHCommand(conn, 'rm -f /tmp/atlasnode-sudo-wrapper.sh').catch(() => {});
+        // Feed the sudo password over stdin instead of embedding it in a
+        // world-readable wrapper script or in the process command line.
+        const sudoCommand = `sudo -S bash ${installScriptPath} 2>&1`;
+        installOutput = await executeSSHCommand(conn, sudoCommand, credentials.sudoPassword + '\n');
       } else {
         await logInstallationStep(machineId, 'EXECUTE', 'Using passwordless sudo for installation', null, true);
-        installOutput = await executeSSHCommand(conn, 'sudo bash /tmp/atlasnode-install.sh 2>&1');
+        installOutput = await executeSSHCommand(conn, `sudo bash ${installScriptPath} 2>&1`);
       }
     } else {
       await logInstallationStep(machineId, 'EXECUTE', 'Running without sudo', null, true);
-      installOutput = await executeSSHCommand(conn, 'bash /tmp/atlasnode-install.sh 2>&1');
+      installOutput = await executeSSHCommand(conn, `bash ${installScriptPath} 2>&1`);
     }
     await logInstallationStep(machineId, 'EXECUTE', installOutput, null, true);
     console.log('Agent installation completed successfully (Linux)');
@@ -697,8 +701,8 @@ echo '${credentials.sudoPassword.replace(/'/g, "'\\''")}' | sudo -S bash /tmp/at
   await finalizeInstallation(conn, machineId, agentPort, agentToken, 'linux');
 
   // Cleanup
-  await logInstallationStep(machineId, 'CLEANUP', 'Removing temporary installation script', null, true);
-  await executeSSHCommand(conn, 'rm -f /tmp/atlasnode-install.sh /tmp/atlasnode-sudo-wrapper.sh 2>&1').catch(() => {
+  await logInstallationStep(machineId, 'CLEANUP', 'Removing temporary installation directory', null, true);
+  await executeSSHCommand(conn, `rm -rf ${installDir} 2>&1`).catch(() => {
     console.log('Cleanup warning: Could not remove temporary files (this is not critical)');
   });
 }
@@ -709,7 +713,9 @@ async function installAgentWindows(conn, machineId, machine, credentials, agentP
     .replace('__AGENT_JS__', agentSource)
     .replace('__CONFIG_JSON__', JSON.stringify(agentConfig, null, 2));
 
-  const tempScript = 'C:\\Windows\\Temp\\atlasnode-install.ps1';
+  // Per-install random temp path so the script (which embeds the agent token)
+  // is not predictable or reusable by other local users.
+  const tempScript = `C:\\Windows\\Temp\\atlasnode-install-${crypto.randomBytes(8).toString('hex')}.ps1`;
 
   // Upload PowerShell script using PowerShell's Set-Content via stdin
   await logInstallationStep(machineId, 'UPLOAD_SCRIPT', `Uploading installation script to ${tempScript}`, null, true);
