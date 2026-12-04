@@ -48,6 +48,17 @@ const limiter = rateLimit({
 });
 app.use('/api/auth', limiter);
 
+// Stricter rate limit for agent endpoints (heartbeat/register/discovery).
+// Agents talk every 30-60s; this only stops token brute-forcing and floods.
+const agentLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !req.ip
+});
+app.use('/api/agents', agentLimiter);
+
 // Body parsing
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

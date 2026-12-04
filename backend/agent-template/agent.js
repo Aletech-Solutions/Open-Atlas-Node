@@ -7,6 +7,7 @@ const axios = require('axios');
 const si = require('systeminformation');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const configPath = path.join(__dirname, 'config.json');
 let config;
@@ -23,9 +24,17 @@ app.use(express.json());
 
 function verifyToken(req, res, next) {
   const token = req.headers['x-control-token'];
-  if (!token || token !== config.agentToken) {
+  if (!token || typeof token !== 'string') {
     return res.status(403).json({ error: 'Invalid or missing token' });
   }
+
+  // Constant-time comparison to avoid timing side-channels.
+  const expected = Buffer.from(config.agentToken);
+  const received = Buffer.from(token);
+  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
+    return res.status(403).json({ error: 'Invalid or missing token' });
+  }
+
   next();
 }
 
