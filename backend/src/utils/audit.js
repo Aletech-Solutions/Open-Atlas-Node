@@ -58,7 +58,10 @@ async function getAuditLogs(filters = {}) {
       paramIndex++;
     }
 
-    query += ` ORDER BY al.created_at DESC LIMIT ${filters.limit || 100}`;
+    // limit is parameterized and clamped — never interpolate user input into SQL
+    const limit = Math.min(Math.max(parseInt(filters.limit, 10) || 100, 1), 1000);
+    query += ` ORDER BY al.created_at DESC LIMIT $${paramIndex}`;
+    params.push(limit);
 
     const result = await db.query(query, params);
     return result.rows;
