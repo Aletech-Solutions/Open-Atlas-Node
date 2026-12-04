@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const db = require('../database');
 const fs = require('fs').promises;
 const path = require('path');
+const { decrypt } = require('../utils/crypto');
 
 // Linux agent installation script template (bash)
 const LINUX_INSTALL_SCRIPT = `#!/bin/bash
@@ -873,40 +874,19 @@ function executeSSHCommand(conn, command, stdin = null) {
 }
 
 function decryptCredentials(machine) {
-  const algorithm = 'aes-256-cbc';
-  const key = Buffer.from(process.env.JWT_SECRET).slice(0, 32);
-
   const credentials = {};
 
   if (machine.auth_method === 'password' && machine.encrypted_password) {
-    const parts = machine.encrypted_password.split(':');
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
-    let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    credentials.password = decrypted;
+    credentials.password = decrypt(machine.encrypted_password);
   }
 
   if (machine.auth_method === 'key' && machine.encrypted_private_key) {
-    const parts = machine.encrypted_private_key.split(':');
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
-    let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    credentials.privateKey = decrypted;
+    credentials.privateKey = decrypt(machine.encrypted_private_key);
   }
 
   // Decrypt sudo password if provided
   if (machine.encrypted_sudo_password) {
-    const parts = machine.encrypted_sudo_password.split(':');
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
-    let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    credentials.sudoPassword = decrypted;
+    credentials.sudoPassword = decrypt(machine.encrypted_sudo_password);
   } else if (machine.requires_sudo) {
     // Use SSH password as sudo password if not provided separately
     credentials.sudoPassword = credentials.password;

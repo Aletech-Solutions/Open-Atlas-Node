@@ -82,7 +82,10 @@ export default function Terminal({ machineId }) {
   }
 
   function startReading(sessionId) {
-    const eventSource = new EventSource(`/api/terminal/read/${sessionId}`);
+    // EventSource cannot set Authorization headers, so pass the JWT as a query
+    // parameter. The backend still validates it and checks session ownership.
+    const token = localStorage.getItem('token');
+    const eventSource = new EventSource(`/api/terminal/read/${sessionId}?token=${encodeURIComponent(token || '')}`);
     eventSourceRef.current = eventSource;
 
     eventSource.onmessage = (event) => {
