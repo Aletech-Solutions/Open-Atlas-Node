@@ -1,9 +1,25 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const db = require('../database');
+
+// Constant-time string comparison to avoid timing side-channels on tokens.
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) {
+    // Still run a comparison to keep timing roughly constant.
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
+  // Fallback: ?token= query parameter (needed for EventSource/SSE which cannot
+  // set custom headers). The token still must be a valid JWT.
+  const token = (authHeader && authHeader.split(' ')[1]) || req.query.token;
 
   if (!token) {
     return res.status(401).json({ error: 'Access token required' });
@@ -72,6 +88,7 @@ async function authenticateAgent(req, res, next) {
 module.exports = {
   authenticateToken,
   requireRole,
-  authenticateAgent
+  authenticateAgent,
+  safeEqual
 };
 

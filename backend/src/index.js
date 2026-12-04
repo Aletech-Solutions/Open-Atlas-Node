@@ -18,6 +18,15 @@ const { authenticateToken } = require('./middleware/auth');
 const app = express();
 const httpServer = createServer(app);
 
+// Fail fast on missing/weak secrets — never run with defaults in production.
+// JWT_SECRET signs tokens AND (legacy) encrypts SSH credentials; CREDENTIAL_KEY
+// is the preferred dedicated key for credential encryption (see utils/crypto.js).
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  console.error('FATAL: JWT_SECRET must be set and at least 32 characters.');
+  console.error('Generate one with: openssl rand -hex 32');
+  process.exit(1);
+}
+
 // Trust proxy (required when behind nginx/docker)
 app.set('trust proxy', 1);
 
@@ -39,6 +48,17 @@ const limiter = rateLimit({
 });
 app.use('/api/auth', limiter);
 
+// Stricter rate limit for agent endpoints (heartbeat/register/discovery).
+// Agents talk every 30-60s; this only stops token brute-forcing and floods.
+const agentLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !req.ip
+});
+app.use('/api/agents', agentLimiter);
+
 // Body parsing
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -54,19 +74,10 @@ app.use('/api/machines', authenticateToken, machineRoutes);
 // Agent routes use their own authentication (not JWT)
 app.use('/api/agents', agentRoutes);
 
-// Terminal routes - SSE and write endpoints need special handling
-app.use('/api/terminal', (req, res, next) => {
-  // Allow read, write, and resize without JWT (sessionId is the security token)
-  const sessionRoutes = ['/read/', '/write/', '/resize/'];
-  const needsSessionAuth = sessionRoutes.some(route => req.path.startsWith(route));
-  
-  if (needsSessionAuth) {
-    return next(); // sessionId validates access
-  }
-  
-  // Create and delete require authentication
-  return authenticateToken(req, res, next);
-}, terminalRoutes);
+// Terminal routes - all require JWT authentication.
+// Sessions are bound to the creating user (see routes/terminal.js); the
+// sessionId is an opaque identifier, not a bearer token.
+app.use('/api/terminal', authenticateToken, terminalRoutes);
 
 app.use('/api/audit', authenticateToken, auditRoutes);
 app.use('/api/migrate', authenticateToken, migrateRoutes);

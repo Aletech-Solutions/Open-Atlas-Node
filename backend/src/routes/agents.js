@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database');
-const { authenticateAgent } = require('../middleware/auth');
+const { authenticateAgent, safeEqual } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -59,7 +59,6 @@ router.post('/heartbeat', authenticateAgent, async (req, res) => {
     res.json({ success: true, message: 'Heartbeat received' });
   } catch (error) {
     console.error('Heartbeat error:', error);
-    console.error('Heartbeat data:', JSON.stringify(req.body, null, 2));
     res.status(500).json({ error: 'Failed to process heartbeat' });
   }
 });
@@ -90,11 +89,9 @@ router.post('/register', async (req, res) => {
 
     const machine = checkResult.rows[0];
 
-    // Verify agent token matches
-    if (machine.agent_token !== agent_token) {
+    // Verify agent token matches (constant-time comparison)
+    if (!safeEqual(machine.agent_token, agent_token)) {
       console.error(`Registration failed: Invalid agent token for machine ${machine_id}`);
-      console.error(`Expected token: ${machine.agent_token?.substring(0, 8)}...`);
-      console.error(`Received token: ${agent_token?.substring(0, 8)}...`);
       return res.status(403).json({ error: 'Invalid agent token' });
     }
 

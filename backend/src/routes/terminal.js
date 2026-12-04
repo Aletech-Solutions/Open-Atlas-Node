@@ -3,10 +3,32 @@ const { Client } = require('ssh2');
 const pty = require('node-pty');
 const db = require('../database');
 const { logAudit } = require('../utils/audit');
+const { decrypt } = require('../utils/crypto');
 const crypto = require('crypto');
 
 const router = express.Router();
-const activeSessions = new Map(); // sessionId -> { conn, stream, machineId, createdAt }
+const activeSessions = new Map(); // sessionId -> { conn, stream, machineId, userId, createdAt }
+
+// Verify a terminal session belongs to the authenticated user and return it.
+// Sessions are bound to the user who created them; the sessionId alone is not
+// sufficient to access another user's shell.
+function getOwnedSession(req, res) {
+  const { sessionId } = req.params;
+  const session = activeSessions.get(sessionId);
+
+  if (!session) {
+    res.status(404).json({ error: 'Session not found' });
+    return null;
+  }
+
+  if (session.userId !== req.user.id) {
+    console.warn(`Terminal session access denied: user ${req.user.id} attempted to access session of user ${session.userId}`);
+    res.status(403).json({ error: 'Access denied' });
+    return null;
+  }
+
+  return session;
+}
 
 // Cleanup old sessions every 5 minutes
 setInterval(() => {
@@ -93,6 +115,7 @@ router.post('/create/:machineId', async (req, res) => {
           conn, 
           stream, 
           machineId,
+          userId: req.user.id,
           createdAt: new Date()
         });
 
@@ -158,14 +181,15 @@ router.post('/create/:machineId', async (req, res) => {
 // Send command to terminal
 router.post('/write/:sessionId', (req, res) => {
   try {
-    const { sessionId } = req.params;
+    const session = getOwnedSession(req, res);
+    if (!session) return;
+
     const { data } = req.body;
 
-    if (!activeSessions.has(sessionId)) {
-      return res.status(404).json({ error: 'Session not found' });
+    if (typeof data !== 'string') {
+      return res.status(400).json({ error: 'data must be a string' });
     }
 
-    const session = activeSessions.get(sessionId);
     session.stream.write(data);
 
     res.json({ success: true });
@@ -178,14 +202,8 @@ router.post('/write/:sessionId', (req, res) => {
 // Read from terminal (SSE)
 router.get('/read/:sessionId', (req, res) => {
   try {
-    const { sessionId } = req.params;
-
-    if (!activeSessions.has(sessionId)) {
-      console.error(`Terminal read: Session ${sessionId} not found`);
-      return res.status(404).json({ error: 'Session not found' });
-    }
-
-    const session = activeSessions.get(sessionId);
+    const session = getOwnedSession(req, res);
+    if (!session) return;
 
     // Setup SSE
     res.setHeader('Content-Type', 'text/event-stream');
@@ -194,7 +212,7 @@ router.get('/read/:sessionId', (req, res) => {
     res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
     
     // Send initial connection message
-    res.write(`data: ${JSON.stringify({ type: 'connected', sessionId })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'connected', sessionId: req.params.sessionId })}\n\n`);
 
     // Data handler
     const dataHandler = (data) => {
@@ -260,19 +278,15 @@ router.get('/read/:sessionId', (req, res) => {
 // Close terminal session
 router.delete('/:sessionId', async (req, res) => {
   try {
-    const { sessionId } = req.params;
+    const session = getOwnedSession(req, res);
+    if (!session) return;
 
-    if (!activeSessions.has(sessionId)) {
-      return res.status(404).json({ error: 'Session not found' });
-    }
-
-    const session = activeSessions.get(sessionId);
     session.stream.end();
     session.conn.end();
     
     await logAudit(req.user.id, session.machineId, 'terminal_session_closed');
     
-    activeSessions.delete(sessionId);
+    activeSessions.delete(req.params.sessionId);
 
     res.json({ message: 'Terminal session closed' });
   } catch (error) {
@@ -284,14 +298,15 @@ router.delete('/:sessionId', async (req, res) => {
 // Resize terminal
 router.post('/resize/:sessionId', (req, res) => {
   try {
-    const { sessionId } = req.params;
+    const session = getOwnedSession(req, res);
+    if (!session) return;
+
     const { rows, cols } = req.body;
 
-    if (!activeSessions.has(sessionId)) {
-      return res.status(404).json({ error: 'Session not found' });
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows <= 0 || cols <= 0 || rows > 500 || cols > 500) {
+      return res.status(400).json({ error: 'rows and cols must be positive integers' });
     }
 
-    const session = activeSessions.get(sessionId);
     session.stream.setWindow(rows, cols);
 
     res.json({ success: true });
@@ -302,29 +317,14 @@ router.post('/resize/:sessionId', (req, res) => {
 });
 
 function decryptCredentials(machine) {
-  const algorithm = 'aes-256-cbc';
-  const key = Buffer.from(process.env.JWT_SECRET).slice(0, 32);
-
   const credentials = {};
 
   if (machine.auth_method === 'password' && machine.encrypted_password) {
-    const parts = machine.encrypted_password.split(':');
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
-    let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    credentials.password = decrypted;
+    credentials.password = decrypt(machine.encrypted_password);
   }
 
   if (machine.auth_method === 'key' && machine.encrypted_private_key) {
-    const parts = machine.encrypted_private_key.split(':');
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(algorithm, key, iv);
-    let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    credentials.privateKey = decrypted;
+    credentials.privateKey = decrypt(machine.encrypted_private_key);
   }
 
   return credentials;

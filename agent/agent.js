@@ -3,6 +3,7 @@ const axios = require('axios');
 const si = require('systeminformation');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 // Load configuration
 const configPath = path.join(__dirname, 'config.json');
@@ -22,7 +23,15 @@ app.use(express.json());
 function verifyToken(req, res, next) {
   const token = req.headers['x-control-token'];
   
-  if (!token || token !== config.agentToken) {
+  if (!token || typeof token !== 'string') {
+    console.warn('Unauthorized access attempt');
+    return res.status(403).json({ error: 'Invalid or missing token' });
+  }
+
+  // Constant-time comparison to avoid timing side-channels.
+  const expected = Buffer.from(config.agentToken);
+  const received = Buffer.from(token);
+  if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) {
     console.warn('Unauthorized access attempt');
     return res.status(403).json({ error: 'Invalid or missing token' });
   }
@@ -241,8 +250,14 @@ async function discoverScreenSessions() {
         // Try to get owner user (usually in the line or from process)
         let user = null;
         try {
-          const psResult = await execPromise(`ps -p ${screenId} -o user= 2>/dev/null || echo unknown`);
-          user = psResult.stdout.trim();
+          // screenId comes from parsing `screen -ls` output; enforce numeric
+          // before interpolating into a shell command.
+          if (/^\d+$/.test(screenId)) {
+            const psResult = await execPromise(`ps -p ${screenId} -o user= 2>/dev/null || echo unknown`);
+            user = psResult.stdout.trim();
+          } else {
+            user = 'unknown';
+          }
         } catch (e) {
           user = 'unknown';
         }
@@ -329,7 +344,7 @@ async function discoverOpenPorts() {
 
     // Get user for each process
     for (const port of ports) {
-      if (port.pid) {
+      if (port.pid && Number.isInteger(port.pid) && port.pid > 0) {
         try {
           const { stdout } = await execPromise(`ps -p ${port.pid} -o user= 2>/dev/null || echo unknown`);
           port.user = stdout.trim();
@@ -387,22 +402,24 @@ app.post('/action/reboot', verifyToken, (req, res) => {
 app.post('/action/shell', verifyToken, (req, res) => {
   const { command } = req.body;
 
-  if (!command) {
+  if (!command || typeof command !== 'string') {
     return res.status(400).json({ error: 'Command is required' });
   }
 
-  // Security: whitelist allowed commands
+  // Security: strict whitelist. Only the bare command name is allowed, with no
+  // arguments, and it is executed via execFile (no shell), so metacharacters
+  // like ; | && $() cannot inject anything.
   const allowedCommands = ['ls', 'ps', 'df', 'free', 'uptime', 'whoami'];
-  const cmdParts = command.trim().split(' ');
-  const baseCommand = cmdParts[0];
+  const trimmed = command.trim();
 
-  if (!allowedCommands.includes(baseCommand)) {
+  if (!allowedCommands.includes(trimmed)) {
     return res.status(403).json({ error: 'Command not allowed' });
   }
 
-  console.log('Executing shell command:', command);
+  console.log('Executing shell command:', trimmed);
 
-  require('child_process').exec(command, { timeout: 5000 }, (error, stdout, stderr) => {
+  const { execFile } = require('child_process');
+  execFile(trimmed, { timeout: 5000 }, (error, stdout, stderr) => {
     if (error) {
       return res.status(500).json({ 
         error: error.message,
