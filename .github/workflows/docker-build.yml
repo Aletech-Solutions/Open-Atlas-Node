@@ -35,6 +35,12 @@ jobs:
         docker build -t atlasnode-agent .
     
     - name: Test Docker Compose
+      env:
+        # CI-only values so `docker compose config` can interpolate the
+        # required variables. Real deployments must set these in .env.
+        DB_PASSWORD: ci-test-password
+        JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
+        CORS_ORIGIN: http://localhost:3000
       run: |
         docker compose config
 
