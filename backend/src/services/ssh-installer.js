@@ -172,6 +172,7 @@ echo "✓ Node.js version check passed (v$FINAL_NODE_VERSION)"
 AGENT_DIR="/opt/atlasnode-agent"
 echo "Creating agent directory at $AGENT_DIR..."
 mkdir -p $AGENT_DIR
+chmod 750 $AGENT_DIR
 
 # Download and extract agent bundle
 echo "Installing AtlasNode Agent..."
@@ -187,9 +188,13 @@ __AGENT_JS__
 AGENT_JS_EOF
 
 echo "Creating config.json..."
-cat > $AGENT_DIR/config.json << 'CONFIG_JSON_EOF'
+# config.json contains the agent token — write it with restrictive permissions
+# so only root can read it.
+(umask 077; cat > $AGENT_DIR/config.json << 'CONFIG_JSON_EOF'
 __CONFIG_JSON__
 CONFIG_JSON_EOF
+)
+chmod 600 $AGENT_DIR/config.json
 
 cd $AGENT_DIR
 
