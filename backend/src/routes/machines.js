@@ -237,7 +237,10 @@ router.delete('/:id', requireRole('admin'), async (req, res) => {
 router.get('/:id/metrics', async (req, res) => {
   try {
     const { id } = req.params;
-    const { type, limit = 100 } = req.query;
+    const { type } = req.query;
+
+    // Clamp limit to a sane range; it is passed as a parameter, never interpolated.
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 1000);
 
     let query = `
       SELECT metric_type, metric_data, timestamp
