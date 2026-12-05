@@ -66,6 +66,26 @@ See the Development section in README.md for setup instructions.
 - Test on multiple browsers (frontend)
 - Check agent installation on different OS
 
+### Backend unit tests
+
+The backend has a Jest suite covering the modules whose logic can be exercised
+without a database or network: `src/utils/crypto.js` (credential encryption),
+`src/utils/audit.js` (audit query building) and `src/middleware/auth.js`
+(token and role checks).
+
+```bash
+cd backend
+npm ci
+npm test              # run the suite once
+npm run test:watch    # re-run on change
+npm run test:coverage # run with a coverage report in backend/coverage
+```
+
+The tests mock `src/database`, so no Postgres instance, `.env` file or SSH
+target is needed. Keep new tests in that spirit: a unit test must not require a
+running service. The **Tests** workflow runs this suite on every push to `main`
+and `DEV`, and on every pull request into `main`, so a red suite blocks the PR.
+
 ## Questions?
 
 Feel free to open an issue for any questions about contributing!
