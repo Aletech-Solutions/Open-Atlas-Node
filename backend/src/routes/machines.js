@@ -7,6 +7,15 @@ const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 
+/**
+ * Parse a positive integer route parameter.
+ * Returns the parsed number if valid, or null if invalid.
+ */
+function parsePositiveIntParam(value) {
+  const num = parseInt(value, 10);
+  return isNaN(num) || num <= 0 ? null : num;
+}
+
 // Get all machines
 router.get('/', async (req, res) => {
   try {
@@ -33,6 +42,11 @@ router.get('/:id', async (req, res) => {
   try {
     const { id } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     const result = await db.query(`
       SELECT 
         m.id, m.name, m.hostname, m.ip_address, m.ssh_port, 
@@ -42,7 +56,7 @@ router.get('/:id', async (req, res) => {
       FROM machines m
       LEFT JOIN users u ON m.added_by = u.id
       WHERE m.id = $1
-    `, [id]);
+    `, [machineId]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Machine not found' });
@@ -60,10 +74,15 @@ router.get('/:id/debug', requireRole('admin'), async (req, res) => {
   try {
     const { id } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     // Get machine info
     const machineResult = await db.query(
       'SELECT * FROM machines WHERE id = $1',
-      [id]
+      [machineId]
     );
 
     if (machineResult.rows.length === 0) {
@@ -80,7 +99,7 @@ router.get('/:id/debug', requireRole('admin'), async (req, res) => {
       WHERE al.machine_id = $1
       ORDER BY al.created_at DESC
       LIMIT 50
-    `, [id]);
+    `, [machineId]);
 
     // Get recent metrics to see if agent was ever online
     const metricsResult = await db.query(`
@@ -89,7 +108,7 @@ router.get('/:id/debug', requireRole('admin'), async (req, res) => {
       WHERE machine_id = $1
       ORDER BY timestamp DESC
       LIMIT 10
-    `, [id]);
+    `, [machineId]);
 
     // Get installation logs
     const installLogsResult = await db.query(`
@@ -97,7 +116,7 @@ router.get('/:id/debug', requireRole('admin'), async (req, res) => {
       FROM installation_logs
       WHERE machine_id = $1
       ORDER BY created_at ASC
-    `, [id]);
+    `, [machineId]);
 
     res.json({
       machine: machineResult.rows[0],
@@ -208,10 +227,15 @@ router.delete('/:id', requireRole('admin'), async (req, res) => {
   try {
     const { id } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     // Get machine info before deletion
     const machineResult = await db.query(
       'SELECT name FROM machines WHERE id = $1',
-      [id]
+      [machineId]
     );
 
     if (machineResult.rows.length === 0) {
@@ -221,10 +245,10 @@ router.delete('/:id', requireRole('admin'), async (req, res) => {
     const machineName = machineResult.rows[0].name;
 
     // Log audit BEFORE deleting
-    await logAudit(req.user.id, parseInt(id), 'machine_deleted', { name: machineName });
+    await logAudit(req.user.id, machineId, 'machine_deleted', { name: machineName });
 
     // Now delete the machine
-    await db.query('DELETE FROM machines WHERE id = $1', [id]);
+    await db.query('DELETE FROM machines WHERE id = $1', [machineId]);
 
     res.json({ message: 'Machine deleted successfully' });
   } catch (error) {
@@ -239,6 +263,11 @@ router.get('/:id/metrics', async (req, res) => {
     const { id } = req.params;
     const { type } = req.query;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     // Clamp limit to a sane range; it is passed as a parameter, never interpolated.
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 1000);
 
@@ -247,7 +276,7 @@ router.get('/:id/metrics', async (req, res) => {
       FROM metrics
       WHERE machine_id = $1
     `;
-    const params = [id];
+    const params = [machineId];
 
     if (type) {
       query += ` AND metric_type = $2`;
@@ -276,9 +305,14 @@ router.post('/:id/action', requireRole('admin'), async (req, res) => {
       return res.status(400).json({ error: 'Action is required' });
     }
 
-    const result = await agentCommunicator.executeAction(id, action, params);
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
 
-    await logAudit(req.user.id, id, 'action_executed', { action, params });
+    const result = await agentCommunicator.executeAction(machineId, action, params);
+
+    await logAudit(req.user.id, machineId, 'action_executed', { action, params });
 
     res.json({ success: true, result });
   } catch (error) {
