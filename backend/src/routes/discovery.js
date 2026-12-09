@@ -4,6 +4,15 @@ const { authenticateAgent, authenticateToken, requireRole } = require('../middle
 
 const router = express.Router();
 
+/**
+ * Parse a positive integer route parameter.
+ * Returns the parsed number if valid, or null if invalid.
+ */
+function parsePositiveIntParam(value) {
+  const num = parseInt(value, 10);
+  return isNaN(num) || num <= 0 ? null : num;
+}
+
 // Agent reports screen sessions
 router.post('/screens', authenticateAgent, async (req, res) => {
   try {
@@ -145,6 +154,11 @@ router.get('/machines/:id/screens', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     const result = await db.query(`
       SELECT 
         id, screen_id, name, state, owner_user, 
@@ -153,7 +167,7 @@ router.get('/machines/:id/screens', authenticateToken, async (req, res) => {
       WHERE machine_id = $1
       AND last_seen > NOW() - INTERVAL '5 minutes'
       ORDER BY created_at DESC
-    `, [id]);
+    `, [machineId]);
 
     res.json({ screens: result.rows });
   } catch (error) {
@@ -167,6 +181,11 @@ router.get('/machines/:id/ports', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     const result = await db.query(`
       SELECT 
         op.id, op.port, op.protocol, op.address, 
@@ -178,7 +197,7 @@ router.get('/machines/:id/ports', authenticateToken, async (req, res) => {
       WHERE op.machine_id = $1
       AND op.last_seen > NOW() - INTERVAL '5 minutes'
       ORDER BY op.port ASC
-    `, [id]);
+    `, [machineId]);
 
     res.json({ ports: result.rows });
   } catch (error) {
@@ -193,6 +212,16 @@ router.post('/machines/:id/ports/:port/label', requireRole('admin'), async (req,
     const { id, port } = req.params;
     const { label } = req.body;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
+    const portNum = parsePositiveIntParam(port);
+    if (portNum === null) {
+      return res.status(400).json({ error: 'Port must be a positive integer' });
+    }
+
     if (!label || label.trim() === '') {
       return res.status(400).json({ error: 'Label is required' });
     }
@@ -204,7 +233,7 @@ router.post('/machines/:id/ports/:port/label', requireRole('admin'), async (req,
       DO UPDATE SET
         label = EXCLUDED.label,
         updated_at = NOW()
-    `, [id, port, label.trim()]);
+    `, [machineId, portNum, label.trim()]);
 
     res.json({ success: true, message: 'Port label updated' });
   } catch (error) {
@@ -218,10 +247,20 @@ router.delete('/machines/:id/ports/:port/label', requireRole('admin'), async (re
   try {
     const { id, port } = req.params;
 
+    const machineId = parsePositiveIntParam(id);
+    if (machineId === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
+    const portNum = parsePositiveIntParam(port);
+    if (portNum === null) {
+      return res.status(400).json({ error: 'Port must be a positive integer' });
+    }
+
     await db.query(`
       DELETE FROM port_labels
       WHERE machine_id = $1 AND port = $2
-    `, [id, port]);
+    `, [machineId, portNum]);
 
     res.json({ success: true, message: 'Port label deleted' });
   } catch (error) {
