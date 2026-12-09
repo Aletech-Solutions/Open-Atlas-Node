@@ -30,8 +30,9 @@ function getOwnedSession(req, res) {
   return session;
 }
 
-// Cleanup old sessions every 5 minutes
-setInterval(() => {
+// Cleanup old sessions every 5 minutes. The interval is unref'd so it does not
+// keep the process (or a test run) alive on its own.
+const cleanupInterval = setInterval(() => {
   const now = Date.now();
   const maxAge = 60 * 60 * 1000; // 1 hour
   
@@ -48,6 +49,7 @@ setInterval(() => {
     }
   });
 }, 5 * 60 * 1000);
+cleanupInterval.unref();
 
 // Create SSH terminal session
 router.post('/create/:machineId', async (req, res) => {
@@ -260,7 +262,7 @@ router.get('/read/:sessionId', (req, res) => {
 
     // Client disconnected
     req.on('close', () => {
-      console.log(`SSE client disconnected for session ${sessionId}`);
+      console.log(`SSE client disconnected for session ${req.params.sessionId}`);
       clearInterval(keepAliveInterval);
       session.stream.removeListener('data', dataHandler);
       session.stream.removeListener('close', closeHandler);
