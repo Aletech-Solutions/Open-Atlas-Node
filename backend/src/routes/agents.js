@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../database');
 const { authenticateAgent, safeEqual } = require('../middleware/auth');
+const { notifyMachineStatus, notifyMetrics } = require('../websocket');
 
 const router = express.Router();
 
@@ -43,6 +44,9 @@ router.post('/heartbeat', authenticateAgent, async (req, res) => {
       if (system_info?.hardware?.memory) {
         console.log(`  - RAM: ${(system_info.hardware.memory.total / 1024 / 1024 / 1024).toFixed(2)} GB`);
       }
+
+      // Notify connected WebSocket clients that this machine is online
+      notifyMachineStatus(req.machine.id, 'online', { name: machine.name });
     }
 
     // Optionally store metrics
@@ -54,6 +58,9 @@ router.post('/heartbeat', authenticateAgent, async (req, res) => {
         `, [req.machine.id, metricType, JSON.stringify(metricData)]);
       }
       console.log(`  - Metrics stored: ${Object.keys(metrics).join(', ')}`);
+
+      // Push live metrics to all connected dashboards
+      notifyMetrics(req.machine.id, metrics);
     }
 
     res.json({ success: true, message: 'Heartbeat received' });
@@ -116,6 +123,9 @@ router.post('/register', async (req, res) => {
     if (system_info) {
       console.log(`  - OS: ${system_info.platform} ${system_info.distro}`);
     }
+
+    // Notify connected WebSocket clients that this machine just came online
+    notifyMachineStatus(machine_id, 'online', { name: result.rows[0].name });
 
     res.json({ 
       success: true, 
