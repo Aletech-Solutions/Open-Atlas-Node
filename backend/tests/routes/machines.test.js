@@ -11,11 +11,16 @@ jest.mock('../../src/middleware/auth', () => ({
 }));
 
 jest.mock('../../src/services/ssh-installer', () => ({
-  installAgent: jest.fn(),
+  installAgent: jest.fn(() => Promise.resolve({ success: true })),
 }));
 
 jest.mock('../../src/services/agent-communicator', () => ({
   executeAction: jest.fn(),
+}));
+
+jest.mock('../../src/utils/crypto', () => ({
+  encrypt: jest.fn((value) => `encrypted:${value}`),
+  decrypt: jest.fn((value) => value),
 }));
 
 jest.mock('../../src/utils/audit', () => ({
@@ -343,6 +348,108 @@ describe('POST /machines/:id/action', () => {
 
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ error: 'Machine not found' });
+
+    console.error.mockRestore();
+  });
+});
+
+describe('POST /machines', () => {
+  const handler = getHandler('/', 'post');
+
+  const validBody = {
+    name: 'test-box',
+    hostname: 'test-box.local',
+    ip_address: '192.168.0.50',
+    ssh_username: 'admin',
+    auth_method: 'password',
+    password: 'secret123',
+    control_server_url: 'http://192.168.0.10:5000',
+  };
+
+  function makeReq(body) {
+    return { body, user: { id: 1, role: 'admin' }, ip: '192.168.0.50' };
+  }
+
+  test('inserts the machine with a validated ssh_port and starts installation', async () => {
+    const sshInstaller = require('../../src/services/ssh-installer');
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id: 42, name: 'test-box' }] }) // INSERT machines
+      .mockResolvedValue({ rows: [] }); // INSERT ssh_credentials
+
+    const res = makeRes();
+
+    await handler(makeReq(validBody), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(db.query).toHaveBeenCalledTimes(2);
+    const [insertSql, insertParams] = db.query.mock.calls[0];
+    expect(insertSql).toContain('INSERT INTO machines');
+    // ssh_port defaults to 22 when the client omits it.
+    expect(insertParams).toEqual([
+      'test-box', 'test-box.local', '192.168.0.50', 22, 'admin',
+      'installing', 1, 'http://192.168.0.10:5000',
+    ]);
+    expect(sshInstaller.installAgent).toHaveBeenCalledWith(42);
+  });
+
+  test('passes an explicit ssh_port through as a number', async () => {
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id: 43, name: 'test-box' }] })
+      .mockResolvedValue({ rows: [] });
+
+    const res = makeRes();
+
+    await handler(makeReq({ ...validBody, ssh_port: '2222' }), res);
+
+    expect(res.statusCode).toBe(201);
+    expect(db.query.mock.calls[0][1][3]).toBe(2222);
+  });
+
+  test.each([
+    ['a non-numeric port', 'abc'],
+    ['port zero', '0'],
+    ['a negative port', '-1'],
+    ['a port above the valid range', '99999'],
+    ['a fractional port', '22.5'],
+  ])('returns 400 for %s without touching the database', async (_name, ssh_port) => {
+    const res = makeRes();
+
+    await handler(makeReq({ ...validBody, ssh_port }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'SSH port must be an integer between 1 and 65535' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 when required fields are missing', async () => {
+    const res = makeRes();
+
+    await handler(makeReq({ ...validBody, name: undefined }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Missing required fields' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 when control_server_url is missing', async () => {
+    const res = makeRes();
+
+    await handler(makeReq({ ...validBody, control_server_url: '' }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 500 when db.query throws', async () => {
+    db.query.mockRejectedValue(new Error('connection lost'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = makeRes();
+
+    await handler(makeReq(validBody), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to add machine' });
 
     console.error.mockRestore();
   });
