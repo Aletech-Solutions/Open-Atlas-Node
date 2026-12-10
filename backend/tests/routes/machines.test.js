@@ -200,17 +200,17 @@ describe('GET /machines/:id/debug', () => {
 describe('DELETE /machines/:id', () => {
   const handler = getHandler('/:id', 'delete');
 
-  test('passes a valid machine id through and logs audit', async () => {
+  test('passes a valid machine id through and logs audit with client IP', async () => {
     db.query
       .mockResolvedValueOnce({ rows: [{ name: 'test-box' }] }) // SELECT name
       .mockResolvedValueOnce({ rows: [] }); // DELETE
 
-    const req = { params: { id: '42' }, user: { id: 1, role: 'admin' } };
+    const req = { params: { id: '42' }, user: { id: 1, role: 'admin' }, ip: '192.168.0.50' };
     const res = makeRes();
 
     await handler(req, res);
 
-    expect(logAudit).toHaveBeenCalledWith(1, 42, 'machine_deleted', { name: 'test-box' });
+    expect(logAudit).toHaveBeenCalledWith(1, 42, 'machine_deleted', { name: 'test-box' }, '192.168.0.50');
     expect(db.query).toHaveBeenCalledTimes(2);
     expect(db.query.mock.calls[1][1]).toEqual([42]);
     expect(res.body).toEqual({ message: 'Machine deleted successfully' });
@@ -289,13 +289,14 @@ describe('POST /machines/:id/action', () => {
       params: { id: '42' },
       body: { action: 'reboot' },
       user: { id: 1, role: 'admin' },
+      ip: '192.168.0.50',
     };
     const res = makeRes();
 
     await handler(req, res);
 
     expect(agentCommunicator.executeAction).toHaveBeenCalledWith(42, 'reboot', undefined);
-    expect(logAudit).toHaveBeenCalledWith(1, 42, 'action_executed', { action: 'reboot', params: undefined });
+    expect(logAudit).toHaveBeenCalledWith(1, 42, 'action_executed', { action: 'reboot', params: undefined }, '192.168.0.50');
     expect(res.body).toEqual({ success: true, result: { ok: true } });
   });
 

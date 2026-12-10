@@ -204,8 +204,8 @@ router.post('/', requireRole('admin'), async (req, res) => {
       `, [machine.id, auth_method, encryptedKey, encryptedSudoPassword, requires_sudo]);
     }
 
-    // Log audit
-    await logAudit(req.user.id, machine.id, 'machine_added', { name, hostname, ip_address });
+    // Log audit (record client IP for security tracking)
+    await logAudit(req.user.id, machine.id, 'machine_added', { name, hostname, ip_address }, req.ip);
 
     // Start agent installation in background
     sshInstaller.installAgent(machine.id).catch(err => {
@@ -244,8 +244,8 @@ router.delete('/:id', requireRole('admin'), async (req, res) => {
 
     const machineName = machineResult.rows[0].name;
 
-    // Log audit BEFORE deleting
-    await logAudit(req.user.id, machineId, 'machine_deleted', { name: machineName });
+    // Log audit BEFORE deleting (record client IP for security tracking)
+    await logAudit(req.user.id, machineId, 'machine_deleted', { name: machineName }, req.ip);
 
     // Now delete the machine
     await db.query('DELETE FROM machines WHERE id = $1', [machineId]);
@@ -312,7 +312,7 @@ router.post('/:id/action', requireRole('admin'), async (req, res) => {
 
     const result = await agentCommunicator.executeAction(machineId, action, params);
 
-    await logAudit(req.user.id, machineId, 'action_executed', { action, params });
+    await logAudit(req.user.id, machineId, 'action_executed', { action, params }, req.ip);
 
     res.json({ success: true, result });
   } catch (error) {
