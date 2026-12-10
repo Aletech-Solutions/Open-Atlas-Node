@@ -227,3 +227,30 @@ describe('POST /terminal/create/:machineId', () => {
     );
   });
 });
+
+describe('terminal route dependency hygiene', () => {
+  test('does not require node-pty (dead native dependency)', () => {
+    // Regression guard: terminal sessions are remote shells over SSH
+    // (ssh2's conn.shell()). The file used to `require('node-pty')` without
+    // ever using it, which forced python3/make/g++ into the Docker build for
+    // a native module nothing called. Fail if that import comes back.
+    const fs = require('fs');
+    const path = require('path');
+    const source = fs.readFileSync(
+      path.join(__dirname, '../../src/routes/terminal.js'),
+      'utf8'
+    );
+
+    expect(source).not.toMatch(/require\(\s*['"]node-pty['"]\s*\)/);
+  });
+
+  test('package.json does not list node-pty as a dependency', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8')
+    );
+
+    expect(pkg.dependencies).not.toHaveProperty('node-pty');
+  });
+});

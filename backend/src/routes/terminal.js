@@ -1,6 +1,8 @@
 const express = require('express');
 const { Client } = require('ssh2');
-const pty = require('node-pty');
+// NOTE: no local PTY here. Terminal sessions are remote shells over SSH
+// (conn.shell() below); node-pty was imported but never used, and as a native
+// module it forced python3/make/g++ into the Docker build for nothing.
 const db = require('../database');
 const { logAudit } = require('../utils/audit');
 const { decrypt } = require('../utils/crypto');
