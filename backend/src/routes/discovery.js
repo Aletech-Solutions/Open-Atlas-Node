@@ -43,6 +43,15 @@ router.post('/screens', authenticateAgent, async (req, res) => {
     // orphaned rows yet; if one is added it should also cover machines that
     // have gone offline.
 
+    // Validate all screen_ids before any database writes. Without this, a missing
+    // or empty screen_id fails inside Postgres with a NOT NULL violation and the
+    // route answers with a generic 500 instead of a clear 400.
+    for (const screen of screens) {
+      if (!screen.screen_id || typeof screen.screen_id !== 'string') {
+        return res.status(400).json({ error: 'Each screen must have a non-empty string screen_id' });
+      }
+    }
+
     // Insert or update each screen session
     for (const screen of screens) {
       await db.query(`
@@ -116,8 +125,20 @@ router.post('/ports', authenticateAgent, async (req, res) => {
     // only deleted when that machine reports again or its machine row is
     // removed; there is no periodic sweep for orphaned rows yet.
 
+    // Validate all ports before any database writes. Without this, values like
+    // "abc" or 99999 fail inside Postgres (integer out of range / invalid input
+    // syntax), and the route answers with a generic 500 instead of a clear 400.
+    for (const port of ports) {
+      const portNum = Number(port.port);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        return res.status(400).json({ error: 'Each port must be an integer between 1 and 65535' });
+      }
+    }
+
     // Insert or update each port
     for (const port of ports) {
+      const portNum = Number(port.port);
+
       await db.query(`
         INSERT INTO open_ports 
         (machine_id, port, protocol, address, pid, process, owner_user, last_seen)
@@ -130,7 +151,7 @@ router.post('/ports', authenticateAgent, async (req, res) => {
           last_seen = NOW()
       `, [
         machineId,
-        port.port,
+        portNum,
         port.protocol || 'tcp',
         port.address || '0.0.0.0',
         port.pid || null,
