@@ -128,4 +128,47 @@ describe('POST /agents/register', () => {
     expect(notifyMachineStatus).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(404);
   });
+
+  test('stores os_info when system_info is provided', async () => {
+    db.query
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', agent_token: 'tok', status: 'installing' }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', status: 'online' }],
+      });
+
+    const systemInfo = { platform: 'linux', distro: 'ubuntu', release: '24.04' };
+    const req = { body: { machine_id: 7, agent_token: 'tok', system_info: systemInfo } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // The UPDATE must include the os_info column and pass the JSON payload.
+    const updateCall = db.query.mock.calls[1];
+    expect(updateCall[0]).toContain('os_info = $1::jsonb');
+    expect(JSON.parse(updateCall[1][0])).toEqual(systemInfo);
+    expect(res.body.success).toBe(true);
+  });
+
+  test('does not overwrite os_info when system_info is missing', async () => {
+    db.query
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', agent_token: 'tok', status: 'installing' }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', status: 'online' }],
+      });
+
+    const req = { body: { machine_id: 7, agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // The UPDATE must not touch the os_info column at all.
+    const updateCall = db.query.mock.calls[1];
+    expect(updateCall[0]).not.toContain('os_info');
+    expect(updateCall[1]).toEqual([7]);
+    expect(res.body.success).toBe(true);
+  });
 });
