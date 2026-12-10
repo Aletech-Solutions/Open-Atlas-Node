@@ -23,7 +23,8 @@ async function executeAction(machineId, action, params = {}) {
       throw new Error('Machine agent not configured');
     }
 
-    const agentUrl = `http://${machine.ip_address}:${machine.agent_port}`;
+    const agentPort = machine.agent_port || 7777;
+    const agentUrl = `http://${machine.ip_address}:${agentPort}`;
 
     // Map action to agent endpoint
     let endpoint;
@@ -36,9 +37,10 @@ async function executeAction(machineId, action, params = {}) {
       case 'reboot':
         endpoint = '/action/reboot';
         break;
-      case 'shell':
-        endpoint = '/action/shell';
-        break;
+      // NOTE: there is no 'shell' action. The agent template does not expose an
+      // /action/shell endpoint, and interactive shells are handled by the SSH
+      // terminal routes (routes/terminal.js). Mapping it here would only ever
+      // produce a 404 from the agent.
       case 'get_cpu':
         endpoint = '/system/cpu';
         method = 'GET';
@@ -63,16 +65,22 @@ async function executeAction(machineId, action, params = {}) {
         throw new Error('Unknown action');
     }
 
-    // Make request to agent
-    const response = await axios({
+    // Make request to agent. Only send a body for POST actions: axios would
+    // otherwise serialize the empty params object as "{}" and attach a
+    // Content-Type header to GET requests, which is malformed.
+    const requestConfig = {
       method,
       url: agentUrl + endpoint,
-      data: params,
       headers: {
         'x-control-token': machine.agent_token
       },
       timeout: 10000
-    });
+    };
+    if (method === 'POST') {
+      requestConfig.data = params;
+    }
+
+    const response = await axios(requestConfig);
 
     return response.data;
 
