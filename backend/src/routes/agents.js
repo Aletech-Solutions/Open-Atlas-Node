@@ -15,22 +15,39 @@ router.post('/heartbeat', authenticateAgent, async (req, res) => {
     console.log('- System Info:', system_info ? 'Present' : 'Missing');
     console.log('- Metrics:', metrics ? 'Present' : 'Missing');
 
-    // Prepare data for JSONB storage
+    // Prepare data for JSONB storage.
+    // Only write os_info/hardware_info when the heartbeat actually carries them,
+    // so a heartbeat without system_info cannot wipe OS/hardware data previously
+    // stored by earlier heartbeats (same guard /register already applies).
     const osInfo = system_info?.os ? JSON.stringify(system_info.os) : null;
     const hardwareInfo = system_info?.hardware ? JSON.stringify(system_info.hardware) : null;
+
+    // Build the UPDATE dynamically: each optional column keeps its own placeholder.
+    const setClauses = [
+      "status = 'online'",
+      'last_seen = CURRENT_TIMESTAMP',
+    ];
+    const params = [];
+    if (osInfo !== null) {
+      params.push(osInfo);
+      setClauses.push(`os_info = $${params.length}::jsonb`);
+    }
+    if (hardwareInfo !== null) {
+      params.push(hardwareInfo);
+      setClauses.push(`hardware_info = $${params.length}::jsonb`);
+    }
+    setClauses.push('updated_at = CURRENT_TIMESTAMP');
+    params.push(req.machine.id);
+    const machineIdParam = `$${params.length}`;
 
     // Update machine status and info
     const result = await db.query(`
       UPDATE machines 
       SET 
-        status = 'online',
-        last_seen = CURRENT_TIMESTAMP,
-        os_info = $1::jsonb,
-        hardware_info = $2::jsonb,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = $3
+        ${setClauses.join(',\n        ')}
+      WHERE id = ${machineIdParam}
       RETURNING name, os_info, hardware_info
-    `, [osInfo, hardwareInfo, req.machine.id]);
+    `, params);
 
     if (result.rows.length > 0) {
       const machine = result.rows[0];
