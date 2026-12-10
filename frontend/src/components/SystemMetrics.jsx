@@ -48,7 +48,9 @@ export default function SystemMetrics({ machineId }) {
       const response = await api.post(`/machines/${machineId}/action`, {
         action: 'get_info'
       });
-      setCurrentMetrics(response.data);
+      // The backend wraps agent responses as { success, result }; unwrap it so
+      // the cards read cpu/memory/disk directly (see API.md).
+      setCurrentMetrics(response.data.result ?? null);
     } catch (error) {
       console.error('Failed to fetch current metrics:', error);
     }
