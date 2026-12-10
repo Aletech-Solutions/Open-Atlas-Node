@@ -140,8 +140,8 @@ router.post('/create/:machineId', async (req, res) => {
           }
         });
 
-        // Log audit
-        logAudit(req.user.id, machineId, 'terminal_session_created').catch(err => {
+        // Log audit (record client IP for security tracking)
+        logAudit(req.user.id, machineId, 'terminal_session_created', {}, req.ip).catch(err => {
           console.error('Audit log error:', err);
         });
 
@@ -286,7 +286,7 @@ router.delete('/:sessionId', async (req, res) => {
     session.stream.end();
     session.conn.end();
     
-    await logAudit(req.user.id, session.machineId, 'terminal_session_closed');
+    await logAudit(req.user.id, session.machineId, 'terminal_session_closed', {}, req.ip);
     
     activeSessions.delete(req.params.sessionId);
 
