@@ -146,3 +146,84 @@ describe('GET /terminal/read/:sessionId', () => {
     expect(closeHandlerCode).not.toMatch(/\$\{sessionId\}/);
   });
 });
+
+describe('POST /terminal/create/:machineId', () => {
+  // Finds the POST /create/:machineId handler from the router stack.
+  function getCreateHandler() {
+    const layer = router.stack.find(
+      (l) => l.route && l.route.path === '/create/:machineId' && l.route.methods.post
+    );
+    if (!layer) throw new Error('Route POST /create/:machineId not found');
+    return layer.route.stack[layer.route.stack.length - 1].handle;
+  }
+
+  let handler;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    handler = getCreateHandler();
+  });
+
+  test.each([
+    ['a non-numeric id', 'abc'],
+    ['id zero', '0'],
+    ['a negative id', '-1'],
+  ])('returns 400 for %s without touching the database', async (_name, machineId) => {
+    const req = { params: { machineId }, user: { id: 7 }, ip: '192.168.0.50' };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Machine ID must be a positive integer' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('passes a valid machine id through to db.query as an integer', async () => {
+    // Mock ssh2 Client so no real connection is attempted. The connect() call
+    // never fires 'ready' or 'error' in the mock, so the handler simply waits.
+    jest.doMock('ssh2', () => ({
+      Client: jest.fn().mockImplementation(() => {
+        const emitter = new EventEmitter();
+        emitter.connect = jest.fn();
+        emitter.shell = jest.fn();
+        emitter.end = jest.fn();
+        return emitter;
+      }),
+    }));
+
+    // Re-require the router so it picks up the mocked ssh2.
+    jest.resetModules();
+    const dbMod = require('../../src/database');
+    const cryptoMod = require('../../src/utils/crypto');
+    cryptoMod.decrypt.mockReturnValue('decrypted-key');
+
+    const freshRouter = require('../../src/routes/terminal');
+    const layer = freshRouter.stack.find(
+      (l) => l.route && l.route.path === '/create/:machineId' && l.route.methods.post
+    );
+    const createHandler = layer.route.stack[layer.route.stack.length - 1].handle;
+
+    dbMod.query.mockResolvedValue({
+      rows: [{
+        id: 42,
+        name: 'test-box',
+        ip_address: '192.168.0.50',
+        ssh_port: 22,
+        ssh_username: 'admin',
+        auth_method: 'key',
+        encrypted_private_key: 'encrypted-key',
+      }],
+    });
+
+    const req = { params: { machineId: '42' }, user: { id: 7 }, ip: '192.168.0.50' };
+    const res = makeRes();
+
+    await createHandler(req, res);
+
+    expect(dbMod.query).toHaveBeenCalledWith(
+      expect.stringContaining('FROM machines'),
+      [42]
+    );
+  });
+});

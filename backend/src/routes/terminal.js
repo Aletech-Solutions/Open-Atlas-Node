@@ -9,6 +9,15 @@ const crypto = require('crypto');
 const router = express.Router();
 const activeSessions = new Map(); // sessionId -> { conn, stream, machineId, userId, createdAt }
 
+/**
+ * Parse a positive integer route parameter.
+ * Returns the parsed number if valid, or null if invalid.
+ */
+function parsePositiveIntParam(value) {
+  const num = parseInt(value, 10);
+  return isNaN(num) || num <= 0 ? null : num;
+}
+
 // Verify a terminal session belongs to the authenticated user and return it.
 // Sessions are bound to the user who created them; the sessionId alone is not
 // sufficient to access another user's shell.
@@ -56,13 +65,22 @@ router.post('/create/:machineId', async (req, res) => {
   try {
     const { machineId } = req.params;
 
+    // Validate the machine id before it reaches Postgres. Without this, a
+    // non-numeric id (e.g. /create/abc) fails inside Postgres with an
+    // "invalid input syntax for type integer" error and the route answers
+    // with a generic 500 instead of a clear 400.
+    const machineIdNum = parsePositiveIntParam(machineId);
+    if (machineIdNum === null) {
+      return res.status(400).json({ error: 'Machine ID must be a positive integer' });
+    }
+
     // Get machine details
     const result = await db.query(`
       SELECT m.*, sc.auth_method, sc.encrypted_password, sc.encrypted_private_key
       FROM machines m
       LEFT JOIN ssh_credentials sc ON m.id = sc.machine_id
       WHERE m.id = $1
-    `, [machineId]);
+    `, [machineIdNum]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Machine not found' });
@@ -116,7 +134,7 @@ router.post('/create/:machineId', async (req, res) => {
         activeSessions.set(sessionId, { 
           conn, 
           stream, 
-          machineId,
+          machineId: machineIdNum,
           userId: req.user.id,
           createdAt: new Date()
         });
@@ -141,7 +159,7 @@ router.post('/create/:machineId', async (req, res) => {
         });
 
         // Log audit (record client IP for security tracking)
-        logAudit(req.user.id, machineId, 'terminal_session_created', {}, req.ip).catch(err => {
+        logAudit(req.user.id, machineIdNum, 'terminal_session_created', {}, req.ip).catch(err => {
           console.error('Audit log error:', err);
         });
 
