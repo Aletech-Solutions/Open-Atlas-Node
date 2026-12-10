@@ -104,20 +104,25 @@ router.post('/register', async (req, res) => {
 
     console.log(`✓ Token verified for machine: ${machine.name}`);
 
-    // Prepare system_info for JSONB storage
+    // Prepare system_info for JSONB storage.
+    // The register payload sends a flat osInfo object ({ platform, distro, ... }),
+    // while the heartbeat payload nests it under system_info.os. Only write
+    // os_info when the agent actually sent one, so a registration without
+    // system_info cannot wipe OS data previously stored by heartbeats.
     const osInfoJson = system_info ? JSON.stringify(system_info) : null;
 
-    // Update machine status and info
+    // Update machine status and info (os_info column only when provided)
+    const params = osInfoJson !== null ? [osInfoJson, machine_id] : [machine_id];
     const result = await db.query(`
       UPDATE machines 
       SET 
         status = 'online',
-        os_info = $1::jsonb,
+        ${osInfoJson !== null ? 'os_info = $1::jsonb,' : ''}
         last_seen = CURRENT_TIMESTAMP,
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $2
+      WHERE id = $${osInfoJson !== null ? 2 : 1}
       RETURNING id, name, status
-    `, [osInfoJson, machine_id]);
+    `, params);
 
     console.log(`✓ Agent registered successfully for machine: ${result.rows[0].name}`);
     if (system_info) {
