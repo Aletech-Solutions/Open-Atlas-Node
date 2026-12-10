@@ -171,13 +171,21 @@ router.post('/', requireRole('admin'), async (req, res) => {
       return res.status(400).json({ error: 'Private key is required' });
     }
 
+    // Validate ssh_port before inserting. Without this, values like "abc" or
+    // 99999 fail inside Postgres (integer out of range / invalid input syntax),
+    // and the route answers with a generic 500 instead of a clear 400.
+    const sshPort = Number(ssh_port);
+    if (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+      return res.status(400).json({ error: 'SSH port must be an integer between 1 and 65535' });
+    }
+
     // Insert machine
     const machineResult = await db.query(`
       INSERT INTO machines 
       (name, hostname, ip_address, ssh_port, ssh_username, status, added_by, control_server_url)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING id, name, hostname, ip_address, ssh_port, status, control_server_url
-    `, [name, hostname, ip_address, ssh_port, ssh_username, 'installing', req.user.id, control_server_url]);
+    `, [name, hostname, ip_address, sshPort, ssh_username, 'installing', req.user.id, control_server_url]);
 
     const machine = machineResult.rows[0];
 
