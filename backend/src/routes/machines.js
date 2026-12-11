@@ -23,7 +23,7 @@ router.get('/', async (req, res) => {
       SELECT 
         m.id, m.name, m.hostname, m.ip_address, m.ssh_port, 
         m.agent_port, m.status, m.os_info, m.hardware_info, 
-        m.last_seen, m.created_at,
+        m.last_seen, m.created_at, m.control_server_url,
         u.username as added_by_username
       FROM machines m
       LEFT JOIN users u ON m.added_by = u.id
@@ -51,7 +51,7 @@ router.get('/:id', async (req, res) => {
       SELECT 
         m.id, m.name, m.hostname, m.ip_address, m.ssh_port, 
         m.agent_port, m.status, m.os_info, m.hardware_info, 
-        m.last_seen, m.created_at,
+        m.last_seen, m.created_at, m.control_server_url,
         u.username as added_by_username
       FROM machines m
       LEFT JOIN users u ON m.added_by = u.id
