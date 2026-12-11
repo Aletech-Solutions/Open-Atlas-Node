@@ -152,6 +152,23 @@ describe('POST /agents/heartbeat', () => {
     expect(JSON.parse(updateCall[1][0])).toEqual(systemInfo.os);
     expect(updateCall[1][1]).toBe(42);
   });
+
+  test('does not overwrite os_info/hardware_info when system_info carries empty objects', async () => {
+    db.query.mockResolvedValue({ rows: [{ name: 'test-box', os_info: null, hardware_info: null }] });
+
+    // Empty objects are truthy, but they do not really carry the info: writing
+    // JSON.stringify({}) would wipe stored data with an empty JSON object.
+    const req = { machine: { id: 42 }, body: { system_info: { os: {}, hardware: {} } } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    const updateCall = db.query.mock.calls[0];
+    const setClause = updateCall[0].split('WHERE')[0];
+    expect(setClause).not.toContain('os_info');
+    expect(setClause).not.toContain('hardware_info');
+    expect(updateCall[1]).toEqual([42]);
+  });
 });
 
 describe('POST /agents/register', () => {

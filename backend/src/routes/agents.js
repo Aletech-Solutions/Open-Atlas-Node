@@ -19,8 +19,13 @@ router.post('/heartbeat', authenticateAgent, async (req, res) => {
     // Only write os_info/hardware_info when the heartbeat actually carries them,
     // so a heartbeat without system_info cannot wipe OS/hardware data previously
     // stored by earlier heartbeats (same guard /register already applies).
-    const osInfo = system_info?.os ? JSON.stringify(system_info.os) : null;
-    const hardwareInfo = system_info?.hardware ? JSON.stringify(system_info.hardware) : null;
+    // The emptiness check matters too: an empty object ({}) is truthy, and
+    // JSON.stringify({}) === '{}' would overwrite stored data with an empty
+    // JSON object - a payload that does not really carry the info must not
+    // touch the column.
+    const hasKeys = (obj) => obj !== null && typeof obj === 'object' && Object.keys(obj).length > 0;
+    const osInfo = hasKeys(system_info?.os) ? JSON.stringify(system_info.os) : null;
+    const hardwareInfo = hasKeys(system_info?.hardware) ? JSON.stringify(system_info.hardware) : null;
 
     // Build the UPDATE dynamically: each optional column keeps its own placeholder.
     const setClauses = [
