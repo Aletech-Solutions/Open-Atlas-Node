@@ -79,11 +79,19 @@ router.get('/:id/debug', requireRole('admin'), async (req, res) => {
       return res.status(400).json({ error: 'Machine ID must be a positive integer' });
     }
 
-    // Get machine info
-    const machineResult = await db.query(
-      'SELECT * FROM machines WHERE id = $1',
-      [machineId]
-    );
+    // Get machine info. Select columns explicitly instead of SELECT *: the
+    // wildcard would include agent_token, which authenticates the agent to
+    // this server and must never appear in an API response (the debug modal
+    // only reads status, ip_address, ssh_port, ssh_username, agent_port and
+    // last_seen; name/hostname/id are kept for convenience).
+    const machineResult = await db.query(`
+      SELECT 
+        m.id, m.name, m.hostname, m.ip_address, m.ssh_port,
+        m.ssh_username, m.agent_port, m.status, m.os_info, m.hardware_info,
+        m.last_seen, m.created_at, m.updated_at
+      FROM machines m
+      WHERE m.id = $1
+    `, [machineId]);
 
     if (machineResult.rows.length === 0) {
       return res.status(404).json({ error: 'Machine not found' });
