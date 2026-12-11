@@ -100,24 +100,12 @@ async function executeAction(machineId, action, params = {}) {
   }
 }
 
-async function getSystemMetrics(machineId) {
-  try {
-    const [cpu, memory, disk, network] = await Promise.all([
-      executeAction(machineId, 'get_cpu'),
-      executeAction(machineId, 'get_memory'),
-      executeAction(machineId, 'get_disk'),
-      executeAction(machineId, 'get_network')
-    ]);
-
-    return { cpu, memory, disk, network };
-  } catch (error) {
-    console.error('Error fetching system metrics:', error);
-    throw error;
-  }
-}
+// NOTE: getSystemMetrics was removed as dead code. It was exported but never
+// called anywhere in the backend or frontend — the UI fetches metrics through
+// POST /machines/:id/action with individual actions (get_cpu, get_memory,
+// get_disk, get_network) via executeAction directly.
 
 module.exports = {
-  executeAction,
-  getSystemMetrics
+  executeAction
 };
 
