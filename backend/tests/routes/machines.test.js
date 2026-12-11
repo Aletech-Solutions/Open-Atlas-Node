@@ -60,6 +60,33 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+describe('GET /machines', () => {
+  const handler = getHandler('/', 'get');
+
+  test('includes control_server_url in each machine response', async () => {
+    db.query.mockResolvedValue({
+      rows: [{
+        id: 1,
+        name: 'box-1',
+        control_server_url: 'http://192.168.0.10:5000'
+      }, {
+        id: 2,
+        name: 'box-2',
+        control_server_url: 'http://192.168.0.11:5000'
+      }]
+    });
+
+    const req = {};
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.body.machines).toHaveLength(2);
+    expect(res.body.machines[0].control_server_url).toBe('http://192.168.0.10:5000');
+    expect(res.body.machines[1].control_server_url).toBe('http://192.168.0.11:5000');
+  });
+});
+
 describe('GET /machines/:id', () => {
   const handler = getHandler('/:id', 'get');
 
@@ -76,6 +103,23 @@ describe('GET /machines/:id', () => {
     expect(sql).toContain('WHERE m.id = $1');
     expect(params).toEqual([42]);
     expect(res.body).toEqual({ machine: { id: 42, name: 'test-box' } });
+  });
+
+  test('includes control_server_url in the response', async () => {
+    db.query.mockResolvedValue({
+      rows: [{
+        id: 42,
+        name: 'test-box',
+        control_server_url: 'http://192.168.0.10:5000'
+      }]
+    });
+
+    const req = { params: { id: '42' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.body.machine.control_server_url).toBe('http://192.168.0.10:5000');
   });
 
   test('returns 400 when id is not a number', async () => {
