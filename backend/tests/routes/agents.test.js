@@ -94,6 +94,81 @@ describe('POST /agents/heartbeat', () => {
     expect(notifyMachineStatus).not.toHaveBeenCalled();
     expect(notifyMetrics).not.toHaveBeenCalled();
   });
+
+  test('does not overwrite os_info/hardware_info when system_info is missing', async () => {
+    db.query.mockResolvedValue({ rows: [{ name: 'test-box', os_info: null, hardware_info: null }] });
+
+    const req = { machine: { id: 42 }, body: {} };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // The UPDATE must not touch the optional columns at all. (RETURNING still
+    // names them, so check only the SET clause.)
+    const updateCall = db.query.mock.calls[0];
+    const setClause = updateCall[0].split('WHERE')[0];
+    expect(setClause).not.toContain('os_info');
+    expect(setClause).not.toContain('hardware_info');
+    expect(updateCall[1]).toEqual([42]);
+    expect(res.body).toEqual({ success: true, message: 'Heartbeat received' });
+  });
+
+  test('stores os_info and hardware_info when system_info is provided', async () => {
+    db.query.mockResolvedValue({ rows: [{ name: 'test-box', os_info: null, hardware_info: null }] });
+
+    const systemInfo = {
+      os: { platform: 'linux', distro: 'ubuntu' },
+      hardware: { cpu: { brand: 'TestCPU' } },
+    };
+    const req = { machine: { id: 42 }, body: { system_info: systemInfo } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // The UPDATE must include both optional columns with their JSON payloads.
+    const updateCall = db.query.mock.calls[0];
+    expect(updateCall[0]).toContain('os_info = $1::jsonb');
+    expect(updateCall[0]).toContain('hardware_info = $2::jsonb');
+    expect(JSON.parse(updateCall[1][0])).toEqual(systemInfo.os);
+    expect(JSON.parse(updateCall[1][1])).toEqual(systemInfo.hardware);
+    expect(updateCall[1][2]).toBe(42);
+    expect(res.body).toEqual({ success: true, message: 'Heartbeat received' });
+  });
+
+  test('stores only os_info when hardware info is missing', async () => {
+    db.query.mockResolvedValue({ rows: [{ name: 'test-box', os_info: null, hardware_info: null }] });
+
+    const systemInfo = { os: { platform: 'linux', distro: 'ubuntu' } };
+    const req = { machine: { id: 42 }, body: { system_info: systemInfo } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // The UPDATE must include os_info but leave hardware_info untouched.
+    const updateCall = db.query.mock.calls[0];
+    const setClause = updateCall[0].split('WHERE')[0];
+    expect(setClause).toContain('os_info = $1::jsonb');
+    expect(setClause).not.toContain('hardware_info');
+    expect(JSON.parse(updateCall[1][0])).toEqual(systemInfo.os);
+    expect(updateCall[1][1]).toBe(42);
+  });
+
+  test('does not overwrite os_info/hardware_info when system_info carries empty objects', async () => {
+    db.query.mockResolvedValue({ rows: [{ name: 'test-box', os_info: null, hardware_info: null }] });
+
+    // Empty objects are truthy, but they do not really carry the info: writing
+    // JSON.stringify({}) would wipe stored data with an empty JSON object.
+    const req = { machine: { id: 42 }, body: { system_info: { os: {}, hardware: {} } } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    const updateCall = db.query.mock.calls[0];
+    const setClause = updateCall[0].split('WHERE')[0];
+    expect(setClause).not.toContain('os_info');
+    expect(setClause).not.toContain('hardware_info');
+    expect(updateCall[1]).toEqual([42]);
+  });
 });
 
 describe('POST /agents/register', () => {
