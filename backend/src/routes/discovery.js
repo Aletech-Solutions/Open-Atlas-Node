@@ -28,12 +28,20 @@ router.post('/screens', authenticateAgent, async (req, res) => {
       console.log('  Screen sessions:', screens.map(s => `${s.screen_id}.${s.name} (${s.state})`).join(', '));
     }
 
-    // Mark all sessions as stale first
-    await db.query(`
-      UPDATE screen_sessions 
-      SET last_seen = NOW() - INTERVAL '5 minutes'
-      WHERE machine_id = $1
-    `, [machineId]);
+    // NOTE: do NOT pre-stamp every row's last_seen into the past here. The agent
+    // reports the complete set of live sessions on every call, so the DELETE
+    // below already removes anything absent from this report. Pre-stamping made
+    // every surviving row older than the 2-minute threshold, so each report
+    // deleted all of the machine's sessions and the GET handlers (which hide
+    // rows older than 5 minutes) never returned any.
+    //
+    // Lifecycle note: pruning happens only while the same machine keeps
+    // reporting. If an agent stops reporting entirely (crash, uninstall), its
+    // rows age past the GET handlers' 5-minute window and become invisible,
+    // but are not deleted until that machine reports again or its machine row
+    // is removed via DELETE /machines/:id. There is no periodic sweep for
+    // orphaned rows yet; if one is added it should also cover machines that
+    // have gone offline.
 
     // Insert or update each screen session
     for (const screen of screens) {
@@ -96,12 +104,17 @@ router.post('/ports', authenticateAgent, async (req, res) => {
       console.log('  Open ports:', ports.map(p => `${p.port}/${p.protocol} (${p.process})`).join(', '));
     }
 
-    // Mark all ports as stale first
-    await db.query(`
-      UPDATE open_ports 
-      SET last_seen = NOW() - INTERVAL '5 minutes'
-      WHERE machine_id = $1
-    `, [machineId]);
+    // NOTE: do NOT pre-stamp every row's last_seen into the past here. The agent
+    // reports the complete set of live ports on every call, so the DELETE below
+    // already removes anything absent from this report. Pre-stamping made every
+    // surviving row older than the 2-minute threshold, so each report deleted
+    // all of the machine's ports and the GET handlers (which hide rows older
+    // than 5 minutes) never returned any.
+    //
+    // Lifecycle note: same as /screens above - rows of a machine that stops
+    // reporting entirely are hidden by the GET handlers after 5 minutes but
+    // only deleted when that machine reports again or its machine row is
+    // removed; there is no periodic sweep for orphaned rows yet.
 
     // Insert or update each port
     for (const port of ports) {

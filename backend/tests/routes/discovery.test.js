@@ -269,3 +269,179 @@ describe('DELETE /machines/:id/ports/:port/label', () => {
     console.error.mockRestore();
   });
 });
+
+// Regression tests for the agent-facing report endpoints.
+//
+// These handlers used to pre-stamp every existing row's last_seen to
+// NOW() - INTERVAL '5 minutes' before upserting the reported rows. Because the
+// trailing DELETE removes rows older than 2 minutes, that stamp made every
+// surviving row eligible for deletion: each agent report wiped all of the
+// machine's sessions/ports, and the GET handlers (which hide rows older than
+// 5 minutes) consequently never returned anything. The pre-stamp was also
+// redundant — the agent sends the complete live set on every call, so the
+// DELETE alone already drops anything that disappeared.
+describe('POST /screens', () => {
+  const handler = getHandler('/screens', 'post');
+
+  // The machine id comes from authenticateAgent (req.machine), not the URL.
+  function agentReq(screens) {
+    return { machine: { id: 7, name: 'test-box' }, body: { screens } };
+  }
+
+  test('does not pre-stamp existing rows into the past', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handler(agentReq([{ screen_id: '123.abc', name: 'work', state: 'attached' }]), makeRes());
+
+    // No blanket UPDATE that ages out rows the agent just reported.
+    const stampedStale = db.query.mock.calls.filter(
+      ([sql]) => /UPDATE\s+screen_sessions/i.test(sql) && /NOW\(\)\s*-\s*INTERVAL/.test(sql)
+    );
+    expect(stampedStale).toHaveLength(0);
+
+    console.log.mockRestore();
+  });
+
+  test('upserts each reported session with last_seen = NOW()', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handler(
+      agentReq([{ screen_id: '123.abc', name: 'work', state: 'attached', user: 'oem' }]),
+      makeRes()
+    );
+
+    const upsert = db.query.mock.calls.find(([sql]) => /INSERT INTO screen_sessions/i.test(sql));
+    expect(upsert).toBeDefined();
+    expect(upsert[0]).toMatch(/last_seen\s*=\s*NOW\(\)/);
+    expect(upsert[1]).toEqual([7, '123.abc', 'work', 'attached', 'oem', null]);
+
+    console.log.mockRestore();
+  });
+
+  test('reports received and removed counts from the DELETE result', async () => {
+    // `removed` is whatever the trailing DELETE actually found. On a database
+    // that does not yet hold these rows it is 0 — the point is that the count
+    // comes from the DELETE, not from a blanket pre-stamp that would age out
+    // every row the agent just reported.
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = makeRes();
+    await handler(agentReq([{ screen_id: '123.abc', name: 'work', state: 'attached' }]), res);
+
+    expect(res.body).toEqual({ success: true, received: 1, removed: 0 });
+
+    console.log.mockRestore();
+  });
+
+  test('returns 400 when screens is not an array', async () => {
+    const res = makeRes();
+    await handler(agentReq('not-an-array'), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'screens must be an array' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 500 when db.query throws', async () => {
+    db.query.mockRejectedValue(new Error('connection lost'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = makeRes();
+    await handler(agentReq([]), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to update screen sessions' });
+
+    console.error.mockRestore();
+  });
+});
+
+describe('POST /ports', () => {
+  const handler = getHandler('/ports', 'post');
+
+  function agentReq(ports) {
+    return { machine: { id: 7, name: 'test-box' }, body: { ports } };
+  }
+
+  test('does not pre-stamp existing rows into the past', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handler(agentReq([{ port: 22, protocol: 'tcp', address: '0.0.0.0' }]), makeRes());
+
+    const stampedStale = db.query.mock.calls.filter(
+      ([sql]) => /UPDATE\s+open_ports/i.test(sql) && /NOW\(\)\s*-\s*INTERVAL/.test(sql)
+    );
+    expect(stampedStale).toHaveLength(0);
+
+    console.log.mockRestore();
+  });
+
+  test('upserts each reported port with last_seen = NOW()', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handler(
+      agentReq([{ port: 22, protocol: 'tcp', address: '0.0.0.0', pid: 900, process: 'sshd', user: 'root' }]),
+      makeRes()
+    );
+
+    const upsert = db.query.mock.calls.find(([sql]) => /INSERT INTO open_ports/i.test(sql));
+    expect(upsert).toBeDefined();
+    expect(upsert[0]).toMatch(/last_seen\s*=\s*NOW\(\)/);
+    expect(upsert[1]).toEqual([7, 22, 'tcp', '0.0.0.0', 900, 'sshd', 'root']);
+
+    console.log.mockRestore();
+  });
+
+  test('applies defaults for missing protocol and address', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await handler(agentReq([{ port: 8080 }]), makeRes());
+
+    const upsert = db.query.mock.calls.find(([sql]) => /INSERT INTO open_ports/i.test(sql));
+    expect(upsert[1]).toEqual([7, 8080, 'tcp', '0.0.0.0', null, null, null]);
+
+    console.log.mockRestore();
+  });
+
+  test('reports received and removed counts from the DELETE result', async () => {
+    // See the /screens note: `removed` reflects what the trailing DELETE found,
+    // which is 0 here because the mocked database starts empty.
+    db.query.mockResolvedValue({ rows: [] });
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = makeRes();
+    await handler(agentReq([{ port: 80, protocol: 'tcp', address: '0.0.0.0' }]), res);
+
+    expect(res.body).toEqual({ success: true, received: 1, removed: 0 });
+
+    console.log.mockRestore();
+  });
+
+  test('returns 400 when ports is not an array', async () => {
+    const res = makeRes();
+    await handler(agentReq({ port: 22 }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'ports must be an array' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 500 when db.query throws', async () => {
+    db.query.mockRejectedValue(new Error('connection lost'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = makeRes();
+    await handler(agentReq([]), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to update ports' });
+
+    console.error.mockRestore();
+  });
+});
