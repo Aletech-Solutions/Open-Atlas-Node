@@ -200,6 +200,27 @@ describe('GET /machines/:id/debug', () => {
     expect(res.statusCode).toBe(404);
     expect(res.body).toEqual({ error: 'Machine not found' });
   });
+
+  test('does not select agent_token (must never appear in an API response)', async () => {
+    db.query
+      .mockResolvedValueOnce({ rows: [{ id: 42, name: 'test-box', status: 'online' }] })
+      .mockResolvedValue({ rows: [] });
+
+    const req = { params: { id: '42' }, user: { id: 1, role: 'admin' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    const [machineSql] = db.query.mock.calls[0];
+    // The machine query must list columns explicitly and must not use a
+    // wildcard or name the agent_token column.
+    expect(machineSql).not.toMatch(/SELECT\s+\*/i);
+    expect(machineSql).not.toContain('agent_token');
+    // Sanity: the fields the debug modal actually reads are still selected.
+    for (const col of ['status', 'ip_address', 'ssh_port', 'ssh_username', 'agent_port', 'last_seen']) {
+      expect(machineSql).toContain(col);
+    }
+  });
 });
 
 describe('DELETE /machines/:id', () => {
