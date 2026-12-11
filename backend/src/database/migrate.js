@@ -10,17 +10,34 @@
 require('dotenv').config();
 const db = require('./index');
 
+// Release the pool, but never let a hung close() block the exit code: this
+// script is meant for CI and shell scripts, where the exit code is the
+// contract. Whichever finishes first wins; the loser is ignored. The guard
+// timer is unref'd so it cannot keep the process (or jest) alive either.
+function closeWithTimeout() {
+  const timer = setTimeout(() => {}, 2000);
+  if (typeof timer.unref === 'function') timer.unref();
+  return Promise.race([
+    db.close(),
+    new Promise((resolve) => {
+      clearTimeout(timer);
+      resolve();
+    }),
+  ]).catch(() => {});
+}
+
 async function main() {
   try {
     // initialize() checks connectivity, then runs any pending migrations.
     await db.initialize();
     console.log('✓ Migrations applied');
-    await db.close();
+    await closeWithTimeout();
     process.exit(0);
   } catch (error) {
     console.error('✗ Migration failed:', error.message);
-    // Do not let a lingering pool keep the process alive on failure.
-    db.close().catch(() => {});
+    // Release the pool before exiting, but do not let a hung close() keep
+    // this short-lived CLI process alive or change the exit code.
+    await closeWithTimeout();
     process.exit(1);
   }
 }
