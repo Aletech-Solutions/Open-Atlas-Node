@@ -345,6 +345,41 @@ describe('POST /screens', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
+  test('returns 400 when screen_id is missing', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ name: 'main', state: 'attached' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each screen must have a non-empty string screen_id' });
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test('returns 400 when screen_id is not a string', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ screen_id: 123, name: 'main' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each screen must have a non-empty string screen_id' });
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test('rejects a partially invalid array without writing the valid prefix', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ screen_id: 's1' }, { name: 'main' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
   test('returns 500 when db.query throws', async () => {
     db.query.mockRejectedValue(new Error('connection lost'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -430,6 +465,70 @@ describe('POST /ports', () => {
     expect(res.statusCode).toBe(400);
     expect(res.body).toEqual({ error: 'ports must be an array' });
     expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 when port is not a valid integer', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ port: 'abc', protocol: 'tcp' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each port must be an integer between 1 and 65535' });
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test('returns 400 when port is out of range', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ port: 99999, protocol: 'tcp' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test('returns 400 when port is a boolean (Number(true) === 1 must not slip through)', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ port: true, protocol: 'tcp' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each port must be an integer between 1 and 65535' });
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test('coerces numeric-string ports and inserts the validated value', async () => {
+    db.query
+      .mockResolvedValueOnce({ rows: [] }) // INSERT port "22" -> 22
+      .mockResolvedValueOnce({ rows: [] }); // DELETE stale
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    const res = makeRes();
+    await handler(agentReq([{ port: '22', protocol: 'tcp' }]), res);
+
+    expect(res.body).toEqual({ success: true, received: 1, removed: 0 });
+    const insertCall = db.query.mock.calls[0];
+    expect(insertCall[0]).toContain('INSERT INTO open_ports');
+    expect(insertCall[1][1]).toBe(22);
+    expect(typeof insertCall[1][1]).toBe('number');
+
+    console.log.mockRestore();
+  });
+
+  test('rejects a partially invalid array without writing the valid prefix', async () => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+    await handler(agentReq([{ port: 22 }, { port: 'abc' }]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
   });
 
   test('returns 500 when db.query throws', async () => {
