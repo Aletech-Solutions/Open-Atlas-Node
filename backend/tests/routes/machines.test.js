@@ -60,6 +60,49 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+describe('GET /machines', () => {
+  const handler = getHandler('/', 'get');
+
+  test('includes control_server_url in the SELECT so it is returned to the client', async () => {
+    db.query.mockResolvedValue({ rows: [{ id: 1, name: 'box-a', control_server_url: 'http://192.168.0.10:5000' }] });
+
+    const req = {};
+    const res = makeRes();
+
+    await handler(req, res);
+
+    const [sql] = db.query.mock.calls[0];
+    expect(sql).toContain('m.control_server_url');
+    expect(res.body.machines[0].control_server_url).toBe('http://192.168.0.10:5000');
+  });
+
+  test('returns the list of machines', async () => {
+    db.query.mockResolvedValue({ rows: [{ id: 1 }, { id: 2 }] });
+
+    const req = {};
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.body).toEqual({ machines: [{ id: 1 }, { id: 2 }] });
+  });
+
+  test('returns 500 when db.query throws', async () => {
+    db.query.mockRejectedValue(new Error('connection lost'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const req = {};
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Failed to fetch machines' });
+
+    console.error.mockRestore();
+  });
+});
+
 describe('GET /machines/:id', () => {
   const handler = getHandler('/:id', 'get');
 
@@ -147,6 +190,19 @@ describe('GET /machines/:id', () => {
     expect(res.body).toEqual({ error: 'Failed to fetch machine' });
 
     console.error.mockRestore();
+  });
+
+  test('includes control_server_url in the SELECT so it is returned to the client', async () => {
+    db.query.mockResolvedValue({ rows: [{ id: 42, name: 'test-box', control_server_url: 'http://192.168.0.10:5000' }] });
+
+    const req = { params: { id: '42' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    const [sql] = db.query.mock.calls[0];
+    expect(sql).toContain('m.control_server_url');
+    expect(res.body.machine.control_server_url).toBe('http://192.168.0.10:5000');
   });
 });
 
