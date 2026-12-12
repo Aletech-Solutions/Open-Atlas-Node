@@ -5,6 +5,13 @@ const db = require('../database');
 let wss;
 const clients = new Map(); // userId -> Set of WebSocket connections
 
+// When true, broadcast() delivers to every open socket instead of only to
+// authenticated ones. Default false: machine status/metrics (names, IPs, OS
+// info, CPU/RAM) must not reach unauthenticated clients that merely opened
+// /ws. Enable only for same-origin deployments where an authenticating proxy
+// sits in front of the WebSocket upgrade.
+const BROADCAST_TO_ALL = process.env.WS_BROADCAST_TO_ALL === 'true';
+
 function initWebSocket(server) {
   wss = new WebSocket.Server({ 
     server,
@@ -78,17 +85,38 @@ function initWebSocket(server) {
   console.log('WebSocket server initialized');
 }
 
-// Broadcast to all connected clients
+// Broadcast to all authenticated clients. Unauthenticated sockets are skipped:
+// they have not proven who they are, and machine status/metrics must not leak
+// to them (see BROADCAST_TO_ALL). Sockets that authenticate later are picked
+// up automatically because the registry is consulted per broadcast.
 function broadcast(message) {
   if (!wss) return;
 
   const data = JSON.stringify(message);
-  
-  wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(data);
+
+  if (BROADCAST_TO_ALL) {
+    wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(data);
+      }
+    });
+    return;
+  }
+
+  // Only sockets registered in `clients` (i.e. that completed the auth
+  // handshake) receive the message. A socket may appear in more than one user
+  // set only if it re-authenticated as another user; Set semantics make the
+  // per-socket send idempotent anyway.
+  const seen = new Set();
+  for (const sockets of clients.values()) {
+    for (const ws of sockets) {
+      if (seen.has(ws)) continue;
+      seen.add(ws);
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(data);
+      }
     }
-  });
+  }
 }
 
 // Send to specific user
@@ -127,7 +155,7 @@ function notifyMetrics(machineId, metrics) {
 
 // Monitor machine health
 function startMachineMonitor() {
-  setInterval(async () => {
+  const interval = setInterval(async () => {
     try {
       // Mark machines as offline if not seen in 2 minutes
       const result = await db.query(`
@@ -146,6 +174,9 @@ function startMachineMonitor() {
       console.error('Machine monitor error:', error);
     }
   }, 30000); // Check every 30 seconds
+
+  // Do not let the monitor keep the process (or a test run) alive on its own.
+  interval.unref();
 }
 
 module.exports = {
