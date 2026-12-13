@@ -17,6 +17,15 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'All fields are required' });
     }
 
+    // Type-check before anything else touches these values. JSON bodies can
+    // carry numbers, booleans, arrays or objects for any field:
+    // - validator.isEmail() throws a TypeError on non-strings (500 instead of 400)
+    // - bcrypt.hash() throws "Illegal arguments" on non-strings (500 instead of 400)
+    // - username.length is undefined on numbers, silently passing the length check
+    if (typeof username !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'username, email and password must be strings' });
+    }
+
     if (!validator.isEmail(email)) {
       return res.status(400).json({ error: 'Invalid email format' });
     }
@@ -85,6 +94,13 @@ router.post('/login', async (req, res) => {
 
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password are required' });
+    }
+
+    // Type-check before bcrypt.compare(): a non-string password (e.g. a number
+    // from a JSON body like {"password": 12345}) makes bcryptjs throw
+    // "Illegal arguments", turning a bad request into a 500.
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'username and password must be strings' });
     }
 
     // Find user
