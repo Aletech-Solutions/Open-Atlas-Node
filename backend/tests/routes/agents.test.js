@@ -246,4 +246,25 @@ describe('POST /agents/register', () => {
     expect(updateCall[1]).toEqual([7]);
     expect(res.body.success).toBe(true);
   });
+
+  test('returns 400 when machine_id is not a valid integer', async () => {
+    const req = { body: { machine_id: 'abc', agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Machine ID must be a positive integer' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 when machine_id is zero or negative', async () => {
+    const req = { body: { machine_id: -1, agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+  });
 });
