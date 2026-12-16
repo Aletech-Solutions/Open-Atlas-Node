@@ -253,6 +253,25 @@ BACKEND_URL=http://192.168.1.100:8080
 ### Custom Heartbeat Interval
 The heartbeat interval is set during agent installation (default: 60 seconds). To change it, you would need to modify the agent's `config.json` on the remote machine.
 
+### WebSocket Broadcast Mode
+
+By default, real-time machine status and metrics are only broadcast to WebSocket
+clients that have authenticated with a valid JWT (the dashboard sends
+`{ type: 'auth', token }` right after connecting). Unauthenticated sockets that
+merely open `/ws` receive nothing, so machine names, IPs, OS info and CPU/RAM
+metrics cannot leak to anonymous clients.
+
+If you run the control server behind an authenticating reverse proxy that
+already guarantees the identity of every connected client (same-origin
+deployment), you can restore the old broadcast-to-everyone behaviour:
+
+```bash
+# In .env — only enable when a proxy in front of /ws authenticates every client
+WS_BROADCAST_TO_ALL=true
+```
+
+Leave it unset (or `false`) for the default, safer behaviour.
+
 ### Environment Variables in Agent
 
 The systemd service supports environment variables. To add custom variables:
