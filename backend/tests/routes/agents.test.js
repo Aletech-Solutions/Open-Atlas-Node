@@ -246,4 +246,62 @@ describe('POST /agents/register', () => {
     expect(updateCall[1]).toEqual([7]);
     expect(res.body.success).toBe(true);
   });
+
+  test.each([
+    ['a non-numeric id', 'abc'],
+    ['id zero', '0'],
+    ['a negative id', '-1'],
+    ['a fractional id', '7.9'],
+  ])('returns 400 for %s without touching the database', async (_name, machineId) => {
+    const req = { body: { machine_id: machineId, agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'machine_id must be a positive integer' });
+    expect(db.query).not.toHaveBeenCalled();
+    expect(notifyMachineStatus).not.toHaveBeenCalled();
+  });
+
+  test('coerces a numeric-string machine_id to an integer for the queries', async () => {
+    db.query
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', agent_token: 'tok', status: 'installing' }],
+      })
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', status: 'online' }],
+      });
+
+    const req = { body: { machine_id: '7', agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    // Both the SELECT and the UPDATE must receive the integer 7, not "7".
+    expect(db.query.mock.calls[0][1]).toEqual([7]);
+    expect(db.query.mock.calls[1][1]).toEqual([7]);
+    expect(notifyMachineStatus).toHaveBeenCalledWith(7, 'online', { name: 'new-box' });
+    expect(res.body.success).toBe(true);
+  });
+
+  test('returns 404 when the machine disappears between SELECT and UPDATE', async () => {
+    // Race condition: the machine row is deleted after the token check but
+    // before the UPDATE runs. The UPDATE returns zero rows; without a guard
+    // this used to throw a TypeError on rows[0].name (a 500).
+    db.query
+      .mockResolvedValueOnce({
+        rows: [{ id: 7, name: 'new-box', agent_token: 'tok', status: 'installing' }],
+      })
+      .mockResolvedValueOnce({ rows: [] });
+
+    const req = { body: { machine_id: 7, agent_token: 'tok' } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual({ error: 'Machine not found' });
+    expect(notifyMachineStatus).not.toHaveBeenCalled();
+  });
 });

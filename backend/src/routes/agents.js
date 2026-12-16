@@ -5,6 +5,17 @@ const { notifyMachineStatus, notifyMetrics } = require('../websocket');
 
 const router = express.Router();
 
+/**
+ * Parse a positive integer value (e.g. a machine_id from a request body).
+ * Returns the parsed number if valid, or null if invalid. Unlike a bare
+ * parseInt, fractional strings like "7.9" are rejected instead of silently
+ * truncated to 7 — an id must be exactly an integer.
+ */
+function parsePositiveIntParam(value) {
+  const num = Number(value);
+  return !Number.isInteger(num) || num <= 0 ? null : num;
+}
+
 // Agent heartbeat endpoint
 router.post('/heartbeat', authenticateAgent, async (req, res) => {
   try {
@@ -104,15 +115,25 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
+    // Validate machine_id before it reaches Postgres. Without this, a
+    // non-numeric id (e.g. "abc") fails inside Postgres with an
+    // "invalid input syntax for type integer" error and the route answers
+    // with a generic 500 instead of a clear 400.
+    const machineId = parsePositiveIntParam(machine_id);
+    if (machineId === null) {
+      console.error(`Registration failed: Invalid machine_id '${machine_id}'`);
+      return res.status(400).json({ error: 'machine_id must be a positive integer' });
+    }
+
     // Verify the machine exists and token matches
     const checkResult = await db.query(`
       SELECT id, name, agent_token, status
       FROM machines 
       WHERE id = $1
-    `, [machine_id]);
+    `, [machineId]);
 
     if (checkResult.rows.length === 0) {
-      console.error(`Registration failed: Machine ${machine_id} not found`);
+      console.error(`Registration failed: Machine ${machineId} not found`);
       return res.status(404).json({ error: 'Machine not found' });
     }
 
@@ -120,7 +141,7 @@ router.post('/register', async (req, res) => {
 
     // Verify agent token matches (constant-time comparison)
     if (!safeEqual(machine.agent_token, agent_token)) {
-      console.error(`Registration failed: Invalid agent token for machine ${machine_id}`);
+      console.error(`Registration failed: Invalid agent token for machine ${machineId}`);
       return res.status(403).json({ error: 'Invalid agent token' });
     }
 
@@ -134,7 +155,7 @@ router.post('/register', async (req, res) => {
     const osInfoJson = system_info ? JSON.stringify(system_info) : null;
 
     // Update machine status and info (os_info column only when provided)
-    const params = osInfoJson !== null ? [osInfoJson, machine_id] : [machine_id];
+    const params = osInfoJson !== null ? [osInfoJson, machineId] : [machineId];
     const result = await db.query(`
       UPDATE machines 
       SET 
@@ -146,13 +167,21 @@ router.post('/register', async (req, res) => {
       RETURNING id, name, status
     `, params);
 
+    // Guard against the machine being deleted between the SELECT above and
+    // this UPDATE: an empty result set would make rows[0] undefined and turn
+    // a clean race into a TypeError (500). Report it as a 404 instead.
+    if (result.rows.length === 0) {
+      console.error(`Registration failed: Machine ${machineId} disappeared before update`);
+      return res.status(404).json({ error: 'Machine not found' });
+    }
+
     console.log(`✓ Agent registered successfully for machine: ${result.rows[0].name}`);
     if (system_info) {
       console.log(`  - OS: ${system_info.platform} ${system_info.distro}`);
     }
 
     // Notify connected WebSocket clients that this machine just came online
-    notifyMachineStatus(machine_id, 'online', { name: result.rows[0].name });
+    notifyMachineStatus(machineId, 'online', { name: result.rows[0].name });
 
     res.json({ 
       success: true, 
