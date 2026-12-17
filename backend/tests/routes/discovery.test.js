@@ -380,6 +380,25 @@ describe('POST /screens', () => {
     console.log.mockRestore();
   });
 
+  test.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a number', 42],
+    ['a string', 'session'],
+    ['an array', []],
+  ])('returns 400 for a %s element instead of crashing with a 500', async (_name, screen) => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+
+    await handler(agentReq([screen]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each screen must be an object' });
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
   test('returns 500 when db.query throws', async () => {
     db.query.mockRejectedValue(new Error('connection lost'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -526,6 +545,25 @@ describe('POST /ports', () => {
     await handler(agentReq([{ port: 22 }, { port: 'abc' }]), res);
 
     expect(res.statusCode).toBe(400);
+    expect(db.query).not.toHaveBeenCalled();
+
+    console.log.mockRestore();
+  });
+
+  test.each([
+    ['null', null],
+    ['undefined', undefined],
+    ['a number', 42],
+    ['a string', 'tcp'],
+    ['an array', []],
+  ])('returns 400 for a %s element instead of crashing with a 500', async (_name, port) => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const res = makeRes();
+
+    await handler(agentReq([port]), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Each port must be an object' });
     expect(db.query).not.toHaveBeenCalled();
 
     console.log.mockRestore();
