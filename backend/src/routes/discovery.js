@@ -23,6 +23,18 @@ router.post('/screens', authenticateAgent, async (req, res) => {
       return res.status(400).json({ error: 'screens must be an array' });
     }
 
+    // Validate element shapes BEFORE the debug log below touches them: a
+    // null/undefined/primitive element would throw a TypeError inside the
+    // .map() (a 500) instead of returning a clean 400.
+    for (const screen of screens) {
+      if (!screen || typeof screen !== 'object' || Array.isArray(screen)) {
+        return res.status(400).json({ error: 'Each screen must be an object' });
+      }
+      if (!screen.screen_id || typeof screen.screen_id !== 'string') {
+        return res.status(400).json({ error: 'Each screen must have a non-empty string screen_id' });
+      }
+    }
+
     console.log(`✓ Received ${screens.length} screen sessions from machine ${machineId} (${req.machine.name})`);
     if (screens.length > 0) {
       console.log('  Screen sessions:', screens.map(s => `${s.screen_id}.${s.name} (${s.state})`).join(', '));
@@ -42,15 +54,6 @@ router.post('/screens', authenticateAgent, async (req, res) => {
     // is removed via DELETE /machines/:id. There is no periodic sweep for
     // orphaned rows yet; if one is added it should also cover machines that
     // have gone offline.
-
-    // Validate all screen_ids before any database writes. Without this, a missing
-    // or empty screen_id fails inside Postgres with a NOT NULL violation and the
-    // route answers with a generic 500 instead of a clear 400.
-    for (const screen of screens) {
-      if (!screen.screen_id || typeof screen.screen_id !== 'string') {
-        return res.status(400).json({ error: 'Each screen must have a non-empty string screen_id' });
-      }
-    }
 
     // Insert or update each screen session
     for (const screen of screens) {
@@ -108,6 +111,17 @@ router.post('/ports', authenticateAgent, async (req, res) => {
       return res.status(400).json({ error: 'ports must be an array' });
     }
 
+    // Validate element shapes BEFORE the debug log below touches them: a
+    // null/undefined/primitive element would throw a TypeError inside the
+    // .map() (a 500) instead of returning a clean 400. The full port-range
+    // validation (including the boolean rejection and numeric-string coercion)
+    // happens in the normalization loop right after this.
+    for (const port of ports) {
+      if (!port || typeof port !== 'object' || Array.isArray(port)) {
+        return res.status(400).json({ error: 'Each port must be an object' });
+      }
+    }
+
     console.log(`✓ Received ${ports.length} open ports from machine ${machineId} (${req.machine.name})`);
     if (ports.length > 0) {
       console.log('  Open ports:', ports.map(p => `${p.port}/${p.protocol} (${p.process})`).join(', '));
@@ -131,6 +145,7 @@ router.post('/ports', authenticateAgent, async (req, res) => {
     // Booleans are rejected explicitly: Number(true) === 1 would otherwise slip
     // through as port 1. Numeric strings ("22") are accepted and coerced; the
     // normalized values built here are exactly what gets inserted below.
+    // (Element shape was already validated above, before the debug log.)
     const normalizedPorts = [];
     for (const port of ports) {
       if (typeof port.port === 'boolean') {
