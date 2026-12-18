@@ -129,7 +129,7 @@ DB_PASSWORD=$dbPassword
 NODE_ENV=production
 JWT_SECRET=$jwtSecret
 JWT_EXPIRES_IN=7d
-CORS_ORIGIN=*
+CORS_ORIGIN=http://localhost:3000
 
 # Ports
 BACKEND_PORT=5000
@@ -142,6 +142,7 @@ BACKEND_HOST=$backendHost
     Set-Content -Path $envFile -Value $envContent -Encoding UTF8
     Write-Host ""
     Write-Host "[OK] Created .env file" -ForegroundColor Green
+    Write-Host "  CORS_ORIGIN=http://localhost:3000 (edit .env if your frontend is served elsewhere)" -ForegroundColor Gray
     Write-Host ""
 
     if ($backendHost -eq "CHANGE_THIS_TO_YOUR_SERVER_IP") {
