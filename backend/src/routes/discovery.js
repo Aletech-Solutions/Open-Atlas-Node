@@ -262,6 +262,13 @@ router.post('/machines/:id/ports/:port/label', requireRole('admin'), async (req,
       return res.status(400).json({ error: 'Port must be a positive integer' });
     }
 
+    // Type-check before trim(): a JSON body can carry a number, boolean or
+    // object for `label`, and calling .trim() on those throws a TypeError —
+    // turning a bad request into a generic 500 (same guard as routes/auth.js).
+    if (typeof label !== 'string') {
+      return res.status(400).json({ error: 'Label must be a string' });
+    }
+
     if (!label || label.trim() === '') {
       return res.status(400).json({ error: 'Label is required' });
     }

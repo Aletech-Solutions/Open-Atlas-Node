@@ -193,7 +193,39 @@ describe('POST /machines/:id/ports/:port/label', () => {
     await handler(req, res);
 
     expect(res.statusCode).toBe(400);
-    expect(res.body).toEqual({ error: 'Label is required' });
+    // A missing label is undefined, which now fails the string type-check
+    // first; the empty/whitespace-only cases still get 'Label is required'.
+    expect(res.body).toEqual({ error: 'Label must be a string' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test('returns 400 when label is an empty or whitespace-only string', async () => {
+    for (const label of ['', '   ']) {
+      const req = { params: { id: '7', port: '22' }, body: { label } };
+      const res = makeRes();
+
+      await handler(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({ error: 'Label is required' });
+    }
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a number', 42],
+    ['a boolean', true],
+    ['an object', { text: 'SSH' }],
+    ['an array', ['SSH']],
+    ['null', null],
+  ])('returns 400 for %s label instead of crashing on trim()', async (_name, label) => {
+    const req = { params: { id: '7', port: '22' }, body: { label } };
+    const res = makeRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'Label must be a string' });
     expect(db.query).not.toHaveBeenCalled();
   });
 

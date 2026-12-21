@@ -532,6 +532,22 @@ describe('POST /machines', () => {
     expect(db.query).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['a number', 123],
+    ['a boolean', true],
+    ['an object', { url: 'http://x' }],
+    ['an array', ['http://x']],
+    ['null', null],
+  ])('returns 400 for %s control_server_url instead of crashing on trim()', async (_name, control_server_url) => {
+    const res = makeRes();
+
+    await handler(makeReq({ ...validBody, control_server_url }), res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: 'control_server_url must be a string' });
+    expect(db.query).not.toHaveBeenCalled();
+  });
+
   test('returns 500 when db.query throws', async () => {
     db.query.mockRejectedValue(new Error('connection lost'));
     jest.spyOn(console, 'error').mockImplementation(() => {});

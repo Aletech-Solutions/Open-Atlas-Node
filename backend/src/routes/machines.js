@@ -161,6 +161,14 @@ router.post('/', requireRole('admin'), async (req, res) => {
       return res.status(400).json({ error: 'Missing required fields' });
     }
 
+    // Type-check before trim(): a JSON body can carry a number, boolean or
+    // object for control_server_url, and calling .trim() on those throws a
+    // TypeError — turning a bad request into a generic 500 (same guard as
+    // routes/auth.js).
+    if (typeof control_server_url !== 'string') {
+      return res.status(400).json({ error: 'control_server_url must be a string' });
+    }
+
     if (!control_server_url || control_server_url.trim() === '') {
       return res.status(400).json({ 
         error: 'Control server URL is required. This is the URL where agents will connect back to the control server.' 
