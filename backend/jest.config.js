@@ -8,6 +8,7 @@ module.exports = {
   collectCoverageFrom: [
     'src/utils/crypto.js',
     'src/utils/audit.js',
+    'src/utils/cors.js',
     'src/middleware/auth.js',
   ],
   coverageDirectory: 'coverage',

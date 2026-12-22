@@ -14,6 +14,7 @@ const auditRoutes = require('./routes/audit');
 const migrateRoutes = require('./routes/migrate');
 const discoveryRoutes = require('./routes/discovery');
 const { authenticateToken } = require('./middleware/auth');
+const { resolveCorsOrigin, warnWildcardCors } = require('./utils/cors');
 
 const app = express();
 const httpServer = createServer(app);
@@ -32,8 +33,9 @@ app.set('trust proxy', 1);
 
 // Security middleware
 app.use(helmet());
+warnWildcardCors(process.env.CORS_ORIGIN, process.env.NODE_ENV);
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+  origin: resolveCorsOrigin(process.env.CORS_ORIGIN),
   credentials: true
 }));
 
